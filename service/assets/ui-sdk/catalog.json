@@ -1,0 +1,885 @@
+{
+  "$schema": "./a2ui_catalog_definition.schema.json",
+  "$id": "https://afterburn.dev/ui-sdk/v1/catalog.json",
+  "protocolVersion": "1.0",
+  "catalogId": "afterburn.ui-sdk.v1",
+  "title": "Afterburn Multi-Platform UI Component Catalog",
+  "description": "A2UI v1.0-compatible catalog of idiomatic UI components across Web, Desktop (macOS/Windows/Linux/egui), iOS (SwiftUI), and Android (Jetpack Compose) with selection heuristics and FigCraft draw guidance.",
+  "instructions": "Select components matching the target platform and user task. Tag rendered FigCraft frames with pluginData {\"afterburn.ui_component\": \"<ComponentName>\", \"afterburn.ui_platform\": \"<platform>\"}. Respect platform touch/click targets (iOS 44pt, Android 48dp, Desktop 28-32px, Web >=24px/44px mobile).",
+  "components": {
+    "TopAppBar": {
+      "category": "navigation",
+      "aliases": ["Header", "NavigationBar", "Toolbar", "TitleBar"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Primary horizontal bar at the top of a screen holding context title, navigation affordance, and 1-3 high-priority actions.",
+      "whenToUse": "Every top-level or pushed screen that needs title context, back navigation, search trigger, or primary screen actions.",
+      "avoidWhen": "Do not overload with >4 action icons; move secondary actions into an OverflowMenu or SidebarNav.",
+      "variants": ["standard", "large-title", "search", "contextual"],
+      "platformIdioms": {
+        "web": "Sticky top navbar (56-64px) with logo, primary nav links, search, account menu",
+        "desktop": "Unified titlebar/toolbar (38-52px) with window controls, view switcher, compact icon buttons",
+        "ios": "NavigationStack bar (44pt compact / 96pt large title), centered or large leading title, trailing SF Symbols",
+        "android": "Material 3 TopAppBar (64dp), leading nav/back icon, left-aligned title, trailing action icons"
+      },
+      "stackMapping": {
+        "shadcn": "header + NavigationMenu",
+        "swiftui": "NavigationStack + .toolbar",
+        "jetpack-compose": "TopAppBar / LargeTopAppBar",
+        "flutter": "AppBar / SliverAppBar",
+        "egui": "egui::TopBottomPanel::top"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "h": 56, "pad": [0, 16], "align": "center" },
+      "properties": {
+        "component": { "const": "TopAppBar" },
+        "title": { "type": "string" },
+        "leadingAction": { "type": "string" },
+        "actions": { "type": "array", "items": { "type": "string" } },
+        "variant": { "type": "string", "enum": ["standard", "large-title", "search", "contextual"] }
+      }
+    },
+    "SidebarNav": {
+      "category": "navigation",
+      "aliases": ["NavigationRail", "SideMenu", "LeftNav", "DrawerNav"],
+      "platforms": ["web", "desktop"],
+      "description": "Persistent vertical navigation panel on the left edge for apps with 5+ destinations or hierarchical sections.",
+      "whenToUse": "Desktop apps and web dashboards/SaaS workspaces with >=5 top-level sections, nested trees, or workspace switchers.",
+      "avoidWhen": "Never use as a persistent panel on phones (use TabBar + NavigationDrawer instead).",
+      "variants": ["expanded", "collapsed-rail", "tree", "workspace-switcher"],
+      "platformIdioms": {
+        "web": "240-260px collapsible left rail; collapses to Drawer below 768px",
+        "desktop": "220-260px translucent/surface sidebar with section headers, counts, keyboard focus",
+        "ios": "iPadOS/macOS NavigationSplitView only; use TabBar on iPhone",
+        "android": "NavigationRail on tablets/foldables; NavigationBar on phones"
+      },
+      "stackMapping": {
+        "shadcn": "Sidebar",
+        "swiftui": "NavigationSplitView + List",
+        "jetpack-compose": "PermanentNavigationDrawer / NavigationRail",
+        "flutter": "NavigationRail / NavigationDrawer",
+        "egui": "egui::SidePanel::left"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 240, "pad": [12, 12], "gap": 4 },
+      "properties": {
+        "component": { "const": "SidebarNav" },
+        "sections": { "type": "array", "items": { "type": "string" } },
+        "collapsible": { "type": "boolean" }
+      }
+    },
+    "TabBar": {
+      "category": "navigation",
+      "aliases": ["BottomNavigation", "BottomBar", "NavigationBar"],
+      "platforms": ["ios", "android", "web"],
+      "description": "Bottom persistent bar with 3-5 top-level destinations reachable by thumb.",
+      "whenToUse": "Mobile apps (and mobile web) with 3-5 peer top-level sections that users switch between frequently.",
+      "avoidWhen": "Avoid >5 items (use a More menu or drawer) and avoid on desktop apps (use SidebarNav or Tabs).",
+      "variants": ["icon-label", "floating-pill", "badged"],
+      "platformIdioms": {
+        "ios": "UITabBar / SwiftUI TabView (49pt + safe area), max 5 tabs, active tint color",
+        "android": "Material 3 NavigationBar (80dp), 3-5 items, pill active indicator",
+        "web": "Mobile-viewport only sticky bottom bar (56-64px) with >=44px tap targets"
+      },
+      "stackMapping": {
+        "swiftui": "TabView",
+        "jetpack-compose": "NavigationBar + NavigationBarItem",
+        "flutter": "NavigationBar",
+        "react-native": "@react-navigation/bottom-tabs"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "h": 64, "pad": [8, 12], "align": "center" },
+      "properties": {
+        "component": { "const": "TabBar" },
+        "items": { "type": "array", "minItems": 3, "maxItems": 5, "items": { "type": "string" } },
+        "activeIndex": { "type": "integer" }
+      }
+    },
+    "Tabs": {
+      "category": "navigation",
+      "aliases": ["TabList", "TabStrip", "ViewTabs"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "In-page horizontal switcher between related views or sub-sections sharing the same context.",
+      "whenToUse": "Switching between 2-6 sibling content panels inside a page, detail view, or inspector without leaving the route.",
+      "avoidWhen": "Do not use for sequential multi-step wizards (use Stepper) or primary mobile app navigation (use TabBar).",
+      "variants": ["underline", "pill", "scrollable", "vertical"],
+      "platformIdioms": {
+        "web": "Underline or pill tab strip with clear active border and keyboard arrow support",
+        "desktop": "Compact tab strip or document tabs with close affordance",
+        "ios": "Prefer SegmentedControl for 2-4 options; scrollable underline tabs for more",
+        "android": "Material 3 PrimaryTabRow / SecondaryTabRow"
+      },
+      "stackMapping": {
+        "shadcn": "Tabs",
+        "swiftui": "Picker(.segmented) / custom TabStrip",
+        "jetpack-compose": "PrimaryTabRow / SecondaryTabRow",
+        "flutter": "TabBar + TabBarView",
+        "egui": "selectable_value horizontal strip"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "h": 40, "gap": 16 },
+      "properties": {
+        "component": { "const": "Tabs" },
+        "tabs": { "type": "array", "items": { "type": "string" } },
+        "variant": { "type": "string", "enum": ["underline", "pill", "scrollable", "vertical"] }
+      }
+    },
+    "Breadcrumbs": {
+      "category": "navigation",
+      "aliases": ["PathBar", "HierarchyTrail"],
+      "platforms": ["web", "desktop"],
+      "description": "Horizontal trail showing the user's location in a deep hierarchy (3+ levels).",
+      "whenToUse": "Web apps, file explorers, and desktop workspaces with 3+ levels of nested folders, resources, or settings.",
+      "avoidWhen": "Flat 1-2 level apps or narrow phone screens (use a Back button in TopAppBar instead).",
+      "variants": ["slash", "chevron", "truncated-middle"],
+      "platformIdioms": {
+        "web": "Small muted links separated by / or >, current item non-clickable bold",
+        "desktop": "Clickable path bar with folder icons and middle ellipsis on overflow"
+      },
+      "stackMapping": {
+        "shadcn": "Breadcrumb",
+        "egui": "horizontal hyperlink trail"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "h": 24, "gap": 6 },
+      "properties": {
+        "component": { "const": "Breadcrumbs" },
+        "items": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "CommandPalette": {
+      "category": "navigation",
+      "aliases": ["QuickSwitcher", "CmdK", "Spotlight", "ActionLauncher"],
+      "platforms": ["web", "desktop"],
+      "description": "Keyboard-first modal launcher (Cmd+K / Ctrl+K) for fuzzy search across commands, files, and navigation.",
+      "whenToUse": "Power-user web apps, IDEs, and desktop tools with many actions, pages, or entities.",
+      "avoidWhen": "Simple consumer mobile apps or flows where discoverability by casual users is required without shortcuts.",
+      "variants": ["global-search", "action-runner", "scoped-picker"],
+      "platformIdioms": {
+        "web": "Centered 560-640px overlay with search input, grouped results, and right-aligned shortcut badges",
+        "desktop": "Spotlight-style floating panel with instant keyboard selection and recent history"
+      },
+      "stackMapping": {
+        "shadcn": "Command (cmdk)",
+        "swiftui": "floating overlay sheet + TextField",
+        "egui": "egui::Window centered without titlebar"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 560, "r": 12, "pad": [12, 12] },
+      "properties": {
+        "component": { "const": "CommandPalette" },
+        "placeholder": { "type": "string" },
+        "groups": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "Button": {
+      "category": "action",
+      "aliases": ["CTA", "ActionButton", "IconButton", "FAB"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Triggers an immediate action or submits a form. Hierarchy communicates primary vs secondary vs destructive intent.",
+      "whenToUse": "Any explicit user-triggered action. Limit to ONE primary button per screen/dialog.",
+      "avoidWhen": "Do not use for plain navigation to another URL when a Link or nav item is clearer; never use icon-only without a tooltip/accessible label.",
+      "variants": ["primary", "secondary", "outline", "ghost", "destructive", "icon-only", "fab"],
+      "platformIdioms": {
+        "web": "36-40px height, clear focus ring, loading spinner state preserving width",
+        "desktop": "28-32px compact height, accent fill for default action, keyboard shortcut hint",
+        "ios": "44pt min height, .borderedProminent for primary, capsule or 10-12pt radius",
+        "android": "48dp min touch target, FilledButton / OutlinedButton / TextButton / FAB for single primary creation action"
+      },
+      "stackMapping": {
+        "shadcn": "Button",
+        "swiftui": "Button + .buttonStyle(.borderedProminent)",
+        "jetpack-compose": "Button / FilledTonalButton / OutlinedButton / FloatingActionButton",
+        "flutter": "FilledButton / OutlinedButton / TextButton",
+        "egui": "egui::Button"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "h": 40, "r": 8, "pad": [8, 16] },
+      "properties": {
+        "component": { "const": "Button" },
+        "label": { "type": "string" },
+        "variant": { "type": "string", "enum": ["primary", "secondary", "outline", "ghost", "destructive", "icon-only", "fab"] },
+        "disabled": { "type": "boolean" },
+        "loading": { "type": "boolean" }
+      }
+    },
+    "SegmentedControl": {
+      "category": "input",
+      "aliases": ["ToggleGroup", "ButtonGroup", "ModeSwitch"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Mutually exclusive inline selector for 2-4 short options that immediately switch a view, filter, or mode.",
+      "whenToUse": "Picking 1 of 2-4 short, mutually exclusive options (e.g. Day/Week/Month, Grid/List, Light/Dark).",
+      "avoidWhen": "More than 4-5 options (use Select/Dropdown or Combobox) or long labels that wrap.",
+      "variants": ["pill", "bordered", "icon-only"],
+      "platformIdioms": {
+        "web": "Segmented pill group or ToggleGroup",
+        "desktop": "Compact recessed track with raised active segment",
+        "ios": "Picker(.segmented) with sliding white/surface thumb",
+        "android": "Material 3 SingleChoiceSegmentedButtonRow"
+      },
+      "stackMapping": {
+        "shadcn": "ToggleGroup",
+        "swiftui": "Picker(..., selection:).pickerStyle(.segmented)",
+        "jetpack-compose": "SingleChoiceSegmentedButtonRow",
+        "flutter": "SegmentedButton",
+        "egui": "selectable_value group"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "h": 36, "r": 8, "pad": [3, 3], "gap": 2 },
+      "properties": {
+        "component": { "const": "SegmentedControl" },
+        "options": { "type": "array", "minItems": 2, "maxItems": 5, "items": { "type": "string" } },
+        "selected": { "type": "string" }
+      }
+    },
+    "TextField": {
+      "category": "input",
+      "aliases": ["Input", "TextInput", "SearchInput", "TextArea"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Single-line or multi-line text entry with visible label, optional helper text, and inline validation error.",
+      "whenToUse": "Free-form text, email, password, URL, search query, or numeric entry.",
+      "avoidWhen": "Constrained fixed choices (use SegmentedControl, RadioGroup, Select, or DatePicker). Never rely on placeholder alone as the label.",
+      "variants": ["standard", "search", "password", "textarea", "with-prefix-suffix"],
+      "platformIdioms": {
+        "web": "Visible top label, 36-44px height, clear focus ring, inline red error message below",
+        "desktop": "28-34px compact input with clear button for search fields",
+        "ios": "44pt height, appropriate keyboardType + textContentType, clear button",
+        "android": "Material 3 OutlinedTextField (56dp) with floating label and supportingText"
+      },
+      "stackMapping": {
+        "shadcn": "Input / Textarea + Label",
+        "swiftui": "TextField / SecureField / TextEditor",
+        "jetpack-compose": "OutlinedTextField",
+        "flutter": "TextFormField",
+        "egui": "egui::TextEdit"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 280, "gap": 6 },
+      "properties": {
+        "component": { "const": "TextField" },
+        "label": { "type": "string" },
+        "placeholder": { "type": "string" },
+        "variant": { "type": "string", "enum": ["standard", "search", "password", "textarea"] },
+        "error": { "type": "string" }
+      }
+    },
+    "Select": {
+      "category": "input",
+      "aliases": ["Dropdown", "Picker", "ChoicePicker"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Single-choice menu for 5-15 known options where screen space is limited.",
+      "whenToUse": "Choosing 1 value from 5-15 predefined options without needing free-text search.",
+      "avoidWhen": "2-4 options (use RadioGroup or SegmentedControl) or >15 options (use Combobox with search).",
+      "variants": ["standard", "grouped", "native-picker"],
+      "platformIdioms": {
+        "web": "Accessible listbox trigger + popover menu",
+        "desktop": "NSPopUpButton / ComboBox style menu",
+        "ios": "Picker(.menu) or wheel/sheet picker",
+        "android": "ExposedDropdownMenuBox"
+      },
+      "stackMapping": {
+        "shadcn": "Select",
+        "swiftui": "Picker",
+        "jetpack-compose": "ExposedDropdownMenuBox",
+        "flutter": "DropdownMenu",
+        "egui": "egui::ComboBox"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "w": 240, "h": 40, "r": 8, "pad": [8, 12] },
+      "properties": {
+        "component": { "const": "Select" },
+        "label": { "type": "string" },
+        "options": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "Combobox": {
+      "category": "input",
+      "aliases": ["Autocomplete", "SearchableSelect", "MultiSelect", "TagInput"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Searchable dropdown for selecting one or multiple items from large (>15) or async lists.",
+      "whenToUse": "Selecting from >15 options, remote/async datasets (users, countries, tags), or multi-select with chips.",
+      "avoidWhen": "Small static lists of 2-10 items (use RadioGroup, SegmentedControl, or Select).",
+      "variants": ["single-search", "multi-chip", "creatable"],
+      "platformIdioms": {
+        "web": "Input + filterable popover with keyboard navigation and selected chips",
+        "desktop": "Filterable list popover or inline token field",
+        "ios": "Pushed searchable list or bottom sheet with .searchable()",
+        "android": "SearchBar + filterable LazyColumn in sheet/screen"
+      },
+      "stackMapping": {
+        "shadcn": "Popover + Command",
+        "swiftui": "NavigationStack + .searchable",
+        "jetpack-compose": "SearchBar + ModalBottomSheet",
+        "flutter": "Autocomplete / SearchAnchor"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 280, "gap": 6 },
+      "properties": {
+        "component": { "const": "Combobox" },
+        "label": { "type": "string" },
+        "multiple": { "type": "boolean" }
+      }
+    },
+    "Switch": {
+      "category": "input",
+      "aliases": ["Toggle", "ToggleSwitch"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Binary on/off control whose effect applies immediately without a Save button.",
+      "whenToUse": "Settings or preferences that take effect instantaneously (e.g. Dark Mode, Notifications, Airplane Mode).",
+      "avoidWhen": "Forms that require clicking Submit/Save or multi-selection lists (use Checkbox instead).",
+      "variants": ["standard", "labeled-row"],
+      "platformIdioms": {
+        "web": "Pill track with sliding thumb, clear aria-checked state",
+        "desktop": "Compact switch aligned right of setting label",
+        "ios": "Native Toggle (51x31pt green/tint pill)",
+        "android": "Material 3 Switch (52x32dp with check icon inside thumb)"
+      },
+      "stackMapping": {
+        "shadcn": "Switch",
+        "swiftui": "Toggle",
+        "jetpack-compose": "Switch",
+        "flutter": "Switch.adaptive",
+        "egui": "custom toggle switch or checkbox"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "h": 36, "gap": 12 },
+      "properties": {
+        "component": { "const": "Switch" },
+        "label": { "type": "string" },
+        "checked": { "type": "boolean" }
+      }
+    },
+    "Checkbox": {
+      "category": "input",
+      "aliases": ["CheckBox", "MultiCheck"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Boolean or multi-select control used inside forms or selectable table/list rows.",
+      "whenToUse": "Choosing 0, 1, or many independent options in a form, bulk-selecting table rows, or accepting terms before Submit.",
+      "avoidWhen": "Immediate on/off system toggles (use Switch) or mutually exclusive choices (use RadioGroup).",
+      "variants": ["standard", "indeterminate", "card-checkbox"],
+      "platformIdioms": {
+        "web": "16-20px box with 44px clickable label hit area",
+        "desktop": "16px native checkbox with inline label",
+        "ios": "Prefer checkmark list rows (List selection) or circular checkmarks rather than web square boxes",
+        "android": "Material 3 Checkbox (48dp touch target)"
+      },
+      "stackMapping": {
+        "shadcn": "Checkbox",
+        "swiftui": "Toggle(.checkbox) on macOS / checkmark List row on iOS",
+        "jetpack-compose": "Checkbox",
+        "flutter": "Checkbox",
+        "egui": "egui::Checkbox"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "h": 28, "gap": 8 },
+      "properties": {
+        "component": { "const": "Checkbox" },
+        "label": { "type": "string" },
+        "checked": { "type": "boolean" },
+        "indeterminate": { "type": "boolean" }
+      }
+    },
+    "RadioGroup": {
+      "category": "input",
+      "aliases": ["RadioButton", "RadioList"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Vertical list of 2-5 mutually exclusive options where all choices benefit from being visible at once.",
+      "whenToUse": "2-5 mutually exclusive choices with descriptive labels or helper text (e.g. billing plan, shipping speed).",
+      "avoidWhen": ">5 options (use Select/Combobox) or compact view switchers (use SegmentedControl).",
+      "variants": ["standard", "radio-cards"],
+      "platformIdioms": {
+        "web": "Stacked radio items or selectable radio cards with descriptions",
+        "desktop": "Vertical radio group with keyboard up/down navigation",
+        "ios": "Grouped List with trailing checkmark on selected row",
+        "android": "Material 3 RadioButton rows (48dp height)"
+      },
+      "stackMapping": {
+        "shadcn": "RadioGroup",
+        "swiftui": "Picker(.inline) / checkmark List",
+        "jetpack-compose": "RadioButton + selectableGroup",
+        "flutter": "RadioListTile",
+        "egui": "ui.radio_value"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "gap": 8 },
+      "properties": {
+        "component": { "const": "RadioGroup" },
+        "options": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "DatePicker": {
+      "category": "input",
+      "aliases": ["DateTimeInput", "CalendarPicker", "DateRangePicker"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Structured selector for a single date, time, or date range.",
+      "whenToUse": "Scheduling, filtering by date range, or entering dates where calendar context (day of week) matters.",
+      "avoidWhen": "Distant historical dates like date-of-birth where direct numeric/segmented input is faster than scrolling months.",
+      "variants": ["single-date", "date-range", "date-time", "presets-sidebar"],
+      "platformIdioms": {
+        "web": "Input + popover calendar grid (with presets like Last 7d / 30d for ranges)",
+        "desktop": "Compact date field + popover calendar",
+        "ios": "Native DatePicker (.graphical or .compact)",
+        "android": "Material 3 DatePickerDialog / DateRangePicker"
+      },
+      "stackMapping": {
+        "shadcn": "Calendar + Popover",
+        "swiftui": "DatePicker",
+        "jetpack-compose": "DatePicker / DateRangePicker",
+        "flutter": "showDatePicker / showDateRangePicker"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 280, "r": 10, "pad": [12, 12] },
+      "properties": {
+        "component": { "const": "DatePicker" },
+        "mode": { "type": "string", "enum": ["date", "time", "datetime", "range"] }
+      }
+    },
+    "Slider": {
+      "category": "input",
+      "aliases": ["RangeSlider", "Scrubber"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Continuous or stepped range selector for approximate numeric adjustments.",
+      "whenToUse": "Volume, brightness, zoom, opacity, timeline scrubbing, or price range filters where immediate visual feedback matters.",
+      "avoidWhen": "Exact numeric entry (pair with or use a numeric TextField/stepper instead).",
+      "variants": ["single", "range", "stepped-with-value"],
+      "platformIdioms": {
+        "web": "Accessible range track + live value badge",
+        "desktop": "Compact slider with paired numeric scrub/input box",
+        "ios": "Native UISlider / SwiftUI Slider",
+        "android": "Material 3 Slider / RangeSlider"
+      },
+      "stackMapping": {
+        "shadcn": "Slider",
+        "swiftui": "Slider",
+        "jetpack-compose": "Slider / RangeSlider",
+        "flutter": "Slider / RangeSlider",
+        "egui": "egui::Slider"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "w": 240, "h": 28 },
+      "properties": {
+        "component": { "const": "Slider" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "range": { "type": "boolean" }
+      }
+    },
+    "DataTable": {
+      "category": "data-display",
+      "aliases": ["Table", "DataGrid", "Spreadsheet", "GridView"],
+      "platforms": ["web", "desktop"],
+      "description": "Structured multi-column table with sortable headers, filtering, pagination/virtualization, and row actions.",
+      "whenToUse": "Comparing many records across 3+ structured attributes (transactions, users, logs, issues) on web or desktop.",
+      "avoidWhen": "Avoid wide multi-column tables on phones (use a structured List with 2-3 lines per row + detail screen instead).",
+      "variants": ["standard", "compact-dense", "selectable-bulk", "expandable-rows"],
+      "platformIdioms": {
+        "web": "Sticky header, right-aligned monospace numbers, filter toolbar, row hover actions, pagination or virtual scroll",
+        "desktop": "Dense rows (28-36px), resizable columns, keyboard up/down selection, context menu"
+      },
+      "stackMapping": {
+        "shadcn": "Table + @tanstack/react-table",
+        "swiftui": "Table (macOS/iPadOS)",
+        "egui": "egui_extras::TableBuilder"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 840, "r": 10 },
+      "properties": {
+        "component": { "const": "DataTable" },
+        "columns": { "type": "array", "items": { "type": "string" } },
+        "selectable": { "type": "boolean" },
+        "sortable": { "type": "boolean" }
+      }
+    },
+    "List": {
+      "category": "data-display",
+      "aliases": ["ListView", "SettingsList", "FeedList", "CollectionRow"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Vertical stack of homogeneous rows (leading icon/avatar, primary + secondary text, trailing metadata/chevron).",
+      "whenToUse": "Mobile data collections, settings screens, inbox/chat threads, notifications, or sidebar items.",
+      "avoidWhen": "Multi-attribute numeric comparison on wide screens (use DataTable).",
+      "variants": ["inset-grouped", "plain", "two-line", "swipe-actions"],
+      "platformIdioms": {
+        "ios": "Inset grouped List with rounded 10pt sections, hairline separators, trailing chevron",
+        "android": "Material 3 ListItem (56dp one-line / 72dp two-line) in LazyColumn",
+        "web": "Divided rows with hover state and clear keyboard focus",
+        "desktop": "Compact selectable rows with keyboard navigation and right-click menu"
+      },
+      "stackMapping": {
+        "shadcn": "custom stack / CommandList",
+        "swiftui": "List + Section",
+        "jetpack-compose": "LazyColumn + ListItem",
+        "flutter": "ListView.builder + ListTile",
+        "egui": "ScrollArea + vertical selectable rows"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 360, "gap": 1 },
+      "properties": {
+        "component": { "const": "List" },
+        "variant": { "type": "string", "enum": ["inset-grouped", "plain", "two-line", "swipe-actions"] }
+      }
+    },
+    "Card": {
+      "category": "data-display",
+      "aliases": ["Tile", "Panel", "SummaryCard", "KPICard"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Bounded surface grouping related content, summary metrics, or a single entity preview with optional actions.",
+      "whenToUse": "Dashboard KPI tiles, gallery/catalog items, grouped settings blocks, or heterogeneous overview layouts.",
+      "avoidWhen": "Do not nest cards inside cards inside cards; use subtle dividers or spacing inside a single card.",
+      "variants": ["elevated", "outlined", "kpi-stat", "media-card", "interactive"],
+      "platformIdioms": {
+        "web": "1px subtle border or soft shadow, 12-16px radius, 16-24px internal padding",
+        "desktop": "Flat surface tint with 1px hairline border, 8-10px radius, 12-16px padding",
+        "ios": "Secondary system background, 12-16pt continuous corner radius",
+        "android": "Material 3 ElevatedCard / OutlinedCard / FilledCard (12dp radius)"
+      },
+      "stackMapping": {
+        "shadcn": "Card",
+        "swiftui": "GroupBox / RoundedRectangle background",
+        "jetpack-compose": "Card / OutlinedCard",
+        "flutter": "Card",
+        "egui": "egui::Frame::group"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 300, "r": 12, "pad": [16, 16], "gap": 8 },
+      "properties": {
+        "component": { "const": "Card" },
+        "title": { "type": "string" },
+        "variant": { "type": "string", "enum": ["elevated", "outlined", "kpi-stat", "media-card", "interactive"] }
+      }
+    },
+    "Badge": {
+      "category": "data-display",
+      "aliases": ["Tag", "Pill", "Chip", "StatusBadge"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Compact inline label for status, category, count, or removable filter token.",
+      "whenToUse": "Showing status (Active, Pending, Failed), notification counts, or active filter chips.",
+      "avoidWhen": "Long sentences or primary call-to-action buttons; pair color with text/icon so status is not color-only.",
+      "variants": ["status", "count", "filter-chip", "outline"],
+      "platformIdioms": {
+        "web": "Soft tinted background + high-contrast text, full pill or 6px radius",
+        "desktop": "Compact 20-22px pill with 11-12px medium text",
+        "ios": "Capsule badge or .badge() modifier on tabs/list rows",
+        "android": "Material 3 Badge (counts) or FilterChip/AssistChip (interactive)"
+      },
+      "stackMapping": {
+        "shadcn": "Badge",
+        "swiftui": ".badge() / Capsule Text",
+        "jetpack-compose": "Badge / FilterChip / AssistChip",
+        "flutter": "Badge / Chip"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "h": 24, "r": 999, "pad": [2, 10] },
+      "properties": {
+        "component": { "const": "Badge" },
+        "label": { "type": "string" },
+        "tone": { "type": "string", "enum": ["neutral", "info", "success", "warning", "danger"] }
+      }
+    },
+    "EmptyState": {
+      "category": "feedback",
+      "aliases": ["BlankSlate", "ZeroState", "NoResults"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Intentional placeholder when a list, search, or workspace has no data yet, explaining why and offering the next action.",
+      "whenToUse": "First-run screens, cleared inboxes, or empty search results.",
+      "avoidWhen": "Never show a blank white box or bare 'No data' text without guidance or a reset/create CTA.",
+      "variants": ["first-run", "no-search-results", "error-retry"],
+      "platformIdioms": {
+        "web": "Centered icon/illustration, clear title, 1-2 line explanation, primary CTA button",
+        "desktop": "Muted centered icon + concise copy + primary action + shortcut hint",
+        "ios": "ContentUnavailableView (iOS 17+)",
+        "android": "Centered illustration/icon + headline + FilledButton"
+      },
+      "stackMapping": {
+        "shadcn": "centered Card/div with icon + Button",
+        "swiftui": "ContentUnavailableView",
+        "jetpack-compose": "centered Column with Icon + Text + Button",
+        "flutter": "Center + Column"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 360, "pad": [32, 24], "gap": 12, "align": "center" },
+      "properties": {
+        "component": { "const": "EmptyState" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "actionLabel": { "type": "string" }
+      }
+    },
+    "Modal": {
+      "category": "overlay",
+      "aliases": ["Dialog", "AlertDialog", "ConfirmDialog"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Focused overlay that interrupts the workflow for a critical decision, confirmation, or short self-contained task.",
+      "whenToUse": "Destructive confirmations (AlertDialog), short 1-4 field creation forms on web/desktop, or blocking decisions.",
+      "avoidWhen": "Long multi-step forms (use a full page or Drawer), mobile action lists (use BottomSheet), or non-blocking notices (use Toast/Banner).",
+      "variants": ["standard", "alert-destructive", "form"],
+      "platformIdioms": {
+        "web": "Centered 420-560px dialog with scrim, Esc to close, focus trap, primary action on right",
+        "desktop": "Native sheet/alert with clear verb buttons ('Delete Project', not 'OK')",
+        "ios": "Native .alert for short confirmations; .sheet for forms",
+        "android": "Material 3 AlertDialog for confirmations; ModalBottomSheet or full-screen dialog for forms"
+      },
+      "stackMapping": {
+        "shadcn": "Dialog / AlertDialog",
+        "swiftui": ".alert / .sheet",
+        "jetpack-compose": "AlertDialog",
+        "flutter": "showDialog + AlertDialog",
+        "egui": "egui::Window modal"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 460, "r": 14, "pad": [24, 24], "gap": 16 },
+      "properties": {
+        "component": { "const": "Modal" },
+        "title": { "type": "string" },
+        "destructive": { "type": "boolean" }
+      }
+    },
+    "BottomSheet": {
+      "category": "overlay",
+      "aliases": ["ActionSheet", "ModalSheet", "HalfSheet"],
+      "platforms": ["ios", "android", "web"],
+      "description": "Thumb-reachable sheet sliding up from the bottom edge with a drag handle and detents (medium/large).",
+      "whenToUse": "Mobile contextual actions, filters, quick pickers, share sheets, or secondary detail views.",
+      "avoidWhen": "Desktop apps (use Popover, Drawer, or Modal instead).",
+      "variants": ["modal-detents", "persistent", "action-sheet"],
+      "platformIdioms": {
+        "ios": ".sheet with .presentationDetents([.medium, .large]) and drag indicator",
+        "android": "Material 3 ModalBottomSheet with 32x4dp drag handle and 28dp top corners",
+        "web": "Mobile-viewport drawer (Vaul) that becomes a Dialog/Popover on desktop"
+      },
+      "stackMapping": {
+        "shadcn": "Drawer (vaul)",
+        "swiftui": ".sheet + .presentationDetents",
+        "jetpack-compose": "ModalBottomSheet",
+        "flutter": "showModalBottomSheet"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 390, "r": 24, "pad": [12, 20], "gap": 12 },
+      "properties": {
+        "component": { "const": "BottomSheet" },
+        "detents": { "type": "array", "items": { "type": "string", "enum": ["medium", "large"] } }
+      }
+    },
+    "Drawer": {
+      "category": "overlay",
+      "aliases": ["SideSheet", "InspectorPanel", "SlideOver"],
+      "platforms": ["web", "desktop"],
+      "description": "Panel sliding in from the right (inspector/detail/edit) or left (mobile nav) while preserving main-canvas context.",
+      "whenToUse": "Editing a selected row's properties, viewing detail/history alongside a table or canvas, or complex filter panels on web/desktop.",
+      "avoidWhen": "Simple binary confirmations (use AlertDialog) or phone screens where a pushed screen or BottomSheet is more idiomatic.",
+      "variants": ["right-inspector", "left-nav", "docked-split"],
+      "platformIdioms": {
+        "web": "360-480px right slide-over with sticky header and footer actions",
+        "desktop": "Docked collapsible right inspector panel (260-340px)"
+      },
+      "stackMapping": {
+        "shadcn": "Sheet",
+        "swiftui": ".inspector (macOS/iPadOS)",
+        "jetpack-compose": "ModalNavigationDrawer",
+        "egui": "egui::SidePanel::right"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 380, "pad": [20, 20], "gap": 16 },
+      "properties": {
+        "component": { "const": "Drawer" },
+        "side": { "type": "string", "enum": ["left", "right"] },
+        "docked": { "type": "boolean" }
+      }
+    },
+    "Popover": {
+      "category": "overlay",
+      "aliases": ["DropdownMenu", "ContextMenu", "ActionMenu", "Tooltip"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Lightweight floating container anchored to a trigger element for menus, quick settings, or rich previews.",
+      "whenToUse": "Overflow action menus (...), user profile menus, quick filters, or inline color/date pickers on desktop/web.",
+      "avoidWhen": "Large forms or critical confirmations (use Modal/Drawer); on mobile phones prefer BottomSheet for rich content.",
+      "variants": ["menu", "rich-popover", "context-menu", "tooltip"],
+      "platformIdioms": {
+        "web": "Anchored floating panel with collision flipping and Esc/outside-click dismiss",
+        "desktop": "Native menu with keyboard shortcut labels and section dividers",
+        "ios": "Menu for compact actions; BottomSheet for complex controls",
+        "android": "DropdownMenu anchored to icon button"
+      },
+      "stackMapping": {
+        "shadcn": "Popover / DropdownMenu / ContextMenu",
+        "swiftui": "Menu / .popover",
+        "jetpack-compose": "DropdownMenu",
+        "flutter": "PopupMenuButton / MenuAnchor",
+        "egui": "egui::Popup / response.context_menu"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 220, "r": 10, "pad": [6, 6], "gap": 2 },
+      "properties": {
+        "component": { "const": "Popover" },
+        "variant": { "type": "string", "enum": ["menu", "rich-popover", "context-menu", "tooltip"] }
+      }
+    },
+    "Toast": {
+      "category": "feedback",
+      "aliases": ["Snackbar", "NotificationBanner"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Brief, non-blocking confirmation or status message that auto-dismisses, optionally with a single Undo action.",
+      "whenToUse": "Confirming background/saved actions ('Copied', 'Item archived [Undo]') without interrupting flow.",
+      "avoidWhen": "Critical errors that require user action or persistent warnings (use Banner or AlertDialog).",
+      "variants": ["info", "success", "error", "with-undo"],
+      "platformIdioms": {
+        "web": "Bottom-right or top-right stack (3-5s auto-dismiss, pause on hover)",
+        "desktop": "Subtle bottom-center or corner toast",
+        "ios": "Top capsule banner or brief bottom HUD",
+        "android": "Material 3 Snackbar above bottom bar/FAB with optional single action"
+      },
+      "stackMapping": {
+        "shadcn": "Sonner / Toast",
+        "swiftui": "overlay capsule toast",
+        "jetpack-compose": "SnackbarHost + Snackbar",
+        "flutter": "ScaffoldMessenger.showSnackBar"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "h": 44, "r": 10, "pad": [10, 16], "gap": 12 },
+      "properties": {
+        "component": { "const": "Toast" },
+        "message": { "type": "string" },
+        "actionLabel": { "type": "string" }
+      }
+    },
+    "Banner": {
+      "category": "feedback",
+      "aliases": ["Alert", "InlineAlert", "Callout", "Notice"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Persistent inline message inside a page or section communicating an important state, warning, or error.",
+      "whenToUse": "Offline mode, billing/quota warnings, form submission errors, or deprecation notices that must stay visible.",
+      "avoidWhen": "Transient confirmations like 'Saved' (use Toast) or blocking confirmations (use AlertDialog).",
+      "variants": ["info", "warning", "error", "success"],
+      "platformIdioms": {
+        "web": "Full-width tinted container with leading icon, clear title + action, optional dismiss",
+        "desktop": "Top-of-pane slim bar (36-44px) with action button",
+        "ios": "Rounded tinted callout banner inside scroll content",
+        "android": "Full-width Material banner below TopAppBar"
+      },
+      "stackMapping": {
+        "shadcn": "Alert",
+        "swiftui": "tinted HStack callout",
+        "jetpack-compose": "Surface banner",
+        "flutter": "MaterialBanner"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "h": 48, "r": 8, "pad": [12, 16], "gap": 10 },
+      "properties": {
+        "component": { "const": "Banner" },
+        "tone": { "type": "string", "enum": ["info", "warning", "error", "success"] },
+        "title": { "type": "string" }
+      }
+    },
+    "Skeleton": {
+      "category": "feedback",
+      "aliases": ["ProgressIndicator", "Spinner", "LoadingState", "ProgressBar"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Loading placeholder matching the final layout shape (Skeleton) or determinate/indeterminate ProgressBar.",
+      "whenToUse": "Use Skeleton for initial page/list loads to prevent layout shift; ProgressBar for measurable uploads/builds; Spinner only for small inline actions.",
+      "avoidWhen": "Never block an entire screen with a full-page spinner when partial content or skeletons can render immediately.",
+      "variants": ["skeleton-card", "skeleton-list", "progress-bar", "spinner"],
+      "platformIdioms": {
+        "web": "Subtle pulse skeleton matching target geometry; determinate bar for uploads",
+        "desktop": "Thin progress bar in status/toolbar; inline spinner on busy button",
+        "ios": ".redacted(reason: .placeholder) or ProgressView",
+        "android": "Shimmer placeholder or LinearProgressIndicator / CircularProgressIndicator"
+      },
+      "stackMapping": {
+        "shadcn": "Skeleton / Progress",
+        "swiftui": "ProgressView / .redacted(reason: .placeholder)",
+        "jetpack-compose": "LinearProgressIndicator / CircularProgressIndicator",
+        "flutter": "LinearProgressIndicator / CircularProgressIndicator",
+        "egui": "egui::Spinner / egui::ProgressBar"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 300, "gap": 8 },
+      "properties": {
+        "component": { "const": "Skeleton" },
+        "variant": { "type": "string", "enum": ["skeleton-card", "skeleton-list", "progress-bar", "spinner"] }
+      }
+    },
+    "Chart": {
+      "category": "data-display",
+      "aliases": ["LineChart", "BarChart", "AreaChart", "Sparkline", "Heatmap", "DonutChart"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Data visualization chosen by analytical task: Line/Area for trends over time, Bar for category comparison, Scatter for correlation, Sparkline for compact KPI trends.",
+      "whenToUse": "Trends, distributions, comparisons, or proportions where visual shape communicates faster than a table.",
+      "avoidWhen": "Avoid pie/donut charts with >5 slices (use horizontal bar chart) and avoid 3D/dual-axis charts that distort scale.",
+      "variants": ["line", "area", "bar", "horizontal-bar", "stacked-bar", "donut", "sparkline", "heatmap"],
+      "platformIdioms": {
+        "web": "Responsive SVG/Canvas chart with hover crosshair tooltip, direct labels, and accessible table fallback",
+        "desktop": "High-density chart with zoom/pan and crisp monospace axis ticks",
+        "ios": "Swift Charts with touch scrub overlay and concise axis labels",
+        "android": "Clean touch-scrubbable chart with generous tap tolerance"
+      },
+      "stackMapping": {
+        "shadcn": "Chart (Recharts)",
+        "swiftui": "Swift Charts (Chart { LineMark / BarMark })",
+        "jetpack-compose": "Vico / Canvas Chart",
+        "flutter": "fl_chart",
+        "egui": "egui_plot::Plot"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 480, "h": 260, "r": 12, "pad": [16, 16] },
+      "properties": {
+        "component": { "const": "Chart" },
+        "chartType": { "type": "string", "enum": ["line", "area", "bar", "horizontal-bar", "stacked-bar", "donut", "sparkline", "heatmap"] }
+      }
+    },
+    "Stepper": {
+      "category": "navigation",
+      "aliases": ["Wizard", "MultiStepForm", "OnboardingFlow"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Sequential progress header + step container guiding users through a linear 3-6 step workflow.",
+      "whenToUse": "Checkout, onboarding, account setup, or complex multi-stage creation flows with dependent steps.",
+      "avoidWhen": "Non-linear sections users jump between freely (use Tabs or SidebarNav).",
+      "variants": ["horizontal-numbered", "vertical-checklist", "mobile-progress-bar"],
+      "platformIdioms": {
+        "web": "Numbered horizontal stepper with completed checkmarks and Back/Continue footer",
+        "desktop": "Left vertical step rail + right form pane",
+        "ios": "Compact top progress bar ('Step 2 of 4') + pushed views",
+        "android": "Top LinearProgressIndicator + step title + bottom Continue button"
+      },
+      "stackMapping": {
+        "shadcn": "custom Stepper + Progress",
+        "swiftui": "NavigationStack + ProgressView",
+        "jetpack-compose": "LinearProgressIndicator + NavHost",
+        "flutter": "Stepper"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "h": 48, "gap": 16 },
+      "properties": {
+        "component": { "const": "Stepper" },
+        "steps": { "type": "array", "items": { "type": "string" } },
+        "currentStep": { "type": "integer" }
+      }
+    },
+    "FileUpload": {
+      "category": "input",
+      "aliases": ["Dropzone", "AttachmentPicker", "MediaPicker"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Target for selecting or dragging files with accepted-type hints, size limits, and per-file upload progress.",
+      "whenToUse": "Importing documents, attaching images/videos, or uploading datasets.",
+      "avoidWhen": "On mobile, do not design a desktop drag-and-drop box; use a clear button triggering the native Files/Photos picker.",
+      "variants": ["dropzone", "button-picker", "avatar-upload"],
+      "platformIdioms": {
+        "web": "Dashed dropzone with click-to-browse fallback, file list, progress bar, remove button",
+        "desktop": "Native drag-and-drop target + OS file dialog trigger",
+        "ios": "PhotosPicker / .fileImporter button",
+        "android": "Photo Picker / ActivityResultContracts.OpenDocument button"
+      },
+      "stackMapping": {
+        "shadcn": "Dropzone + Progress",
+        "swiftui": "PhotosPicker / .fileImporter",
+        "jetpack-compose": "PickVisualMedia / OpenDocument",
+        "flutter": "file_picker"
+      },
+      "drawHint": { "type": "frame", "layout": "vertical", "w": 360, "h": 140, "r": 12, "pad": [24, 24], "align": "center" },
+      "properties": {
+        "component": { "const": "FileUpload" },
+        "multiple": { "type": "boolean" },
+        "accept": { "type": "string" }
+      }
+    },
+    "SplitView": {
+      "category": "layout",
+      "aliases": ["MasterDetail", "TwoPane", "ResizablePanels"],
+      "platforms": ["web", "desktop", "ios", "android"],
+      "description": "Two- or three-pane layout pairing a navigable list/tree on the left with a live detail/editor pane on the right.",
+      "whenToUse": "Mail, notes, chat, issue trackers, IDEs, and inspector-driven desktop/tablet/web apps.",
+      "avoidWhen": "Narrow phone screens (collapse automatically into a push navigation stack).",
+      "variants": ["list-detail", "three-column", "resizable"],
+      "platformIdioms": {
+        "web": "Resizable CSS grid/panels; collapses to single-column stack on mobile",
+        "desktop": "Native split view with draggable divider and remembered pane widths",
+        "ios": "NavigationSplitView (2-3 columns on iPad/Mac, stack on iPhone)",
+        "android": "Material 3 ListDetailPaneScaffold (adaptive)"
+      },
+      "stackMapping": {
+        "shadcn": "ResizablePanelGroup",
+        "swiftui": "NavigationSplitView",
+        "jetpack-compose": "ListDetailPaneScaffold",
+        "flutter": "LayoutBuilder adaptive two-pane",
+        "egui": "SidePanel + CentralPanel"
+      },
+      "drawHint": { "type": "frame", "layout": "horizontal", "w": 1120, "h": 720 },
+      "properties": {
+        "component": { "const": "SplitView" },
+        "columns": { "type": "integer", "enum": [2, 3] }
+      }
+    }
+  },
+  "functions": {},
+  "$defs": {
+    "anyComponent": { "type": "object" },
+    "anyFunction": { "type": "object" }
+  }
+}

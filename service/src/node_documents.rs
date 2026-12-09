@@ -11,11 +11,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use figcraft_collab::merge::{self, Side};
 use figcraft_collab::{
     Change, ClientMsg, Hello, Limits, Outgoing, Presence, Resume, Server, ServerMsg, SessionState,
 };
-use figcraft_doc::{Document, NodeId};
+use figcraft_doc::{Document, ExportFormat, NodeId};
+use figcraft_engine::inspect::InspectMode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -23,7 +25,8 @@ use crate::error::{Error, Result};
 
 pub const DESIGN_PATH: &str = ".afterburn/map.figcraft";
 const SAVE_DELAY: Duration = Duration::from_millis(500);
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION_V1: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,12 +87,18 @@ struct LiveSession {
     spotlight: Option<u32>,
     /// Exact bytes last read or saved. Also the three-way merge base for outside changes.
     disk: Option<Vec<u8>>,
+    /// Whether `disk` changed since last written to its binary sidecar.
+    disk_dirty: bool,
     /// The missing-file baseline is stable, including its initial page id.
     initial: Document,
+    /// Pre-encoded `.figcraft` bytes of `initial`, so `persist()` never re-compresses it.
+    initial_bytes: std::sync::Arc<Vec<u8>>,
     dirty: bool,
     edited: Instant,
     /// Durable save/reload gate. Contains the precise design being committed.
     frozen: Option<Vec<u8>>,
+    /// Whether `frozen` changed since last written to its binary sidecar.
+    frozen_dirty: bool,
     merge_ready: bool,
 }
 
@@ -99,10 +108,20 @@ struct Cache {
     worktree: PathBuf,
     branch: String,
     authority: SessionState,
+    /// Legacy v1 inline bytes (omitted in v2; stored in `{id}.disk.bin`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     disk: Option<Vec<u8>>,
+    /// Legacy v1 inline bytes (omitted in v2; stored in `{id}.initial.bin`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     initial: Vec<u8>,
+    #[serde(default)]
+    has_disk: bool,
     dirty: bool,
+    /// Legacy v1 inline bytes (omitted in v2; stored in `{id}.frozen.bin`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     frozen: Option<Vec<u8>>,
+    #[serde(default)]
+    has_frozen: bool,
     #[serde(default)]
     merge_ready: bool,
 }
@@ -127,18 +146,40 @@ impl NodeDocuments {
             if s.worktree != worktree || s.branch != branch {
                 return Err(Error::new("document session identity collision"));
             }
-            return Ok(s.metadata());
+            return Ok(s.metadata_active(true));
         }
         let cache = cache_dir.join(format!("{id}.json"));
         let mut s = match read_optional(&cache)? {
             Some(bytes) => {
-                let saved: Cache = serde_json::from_slice(&bytes)?;
-                if saved.version != CACHE_VERSION
+                let mut saved: Cache = serde_json::from_slice(&bytes)?;
+                if (saved.version != CACHE_VERSION && saved.version != CACHE_VERSION_V1)
                     || saved.worktree != worktree
                     || saved.branch != branch
                 {
                     return Err(Error::new("document cache identity/version mismatch"));
                 }
+                if let Some(next) = read_next_client(&cache)? {
+                    saved.authority.next_client = saved.authority.next_client.max(next);
+                }
+                let (initial_bytes, disk, frozen, needs_sidecar_sync) =
+                    if saved.version == CACHE_VERSION_V1 {
+                        (saved.initial, saved.disk, saved.frozen, true)
+                    } else {
+                        let initial_bytes = read_optional(&sidecar_path(&cache, "initial.bin"))?
+                            .ok_or_else(|| Error::new("document cache missing initial sidecar"))?;
+                        let disk = if saved.has_disk {
+                            read_optional(&sidecar_path(&cache, "disk.bin"))?
+                        } else {
+                            None
+                        };
+                        let frozen = if saved.has_frozen {
+                            read_optional(&sidecar_path(&cache, "frozen.bin"))?
+                        } else {
+                            None
+                        };
+                        (initial_bytes, disk, frozen, false)
+                    };
+                let initial = decode(&initial_bytes)?;
                 LiveSession {
                     id: id.clone(),
                     worktree,
@@ -148,11 +189,14 @@ impl NodeDocuments {
                         .map_err(collab_error)?,
                     peers: BTreeMap::new(),
                     spotlight: None,
-                    disk: saved.disk,
-                    initial: decode(&saved.initial)?,
+                    disk,
+                    disk_dirty: needs_sidecar_sync,
+                    initial,
+                    initial_bytes: std::sync::Arc::new(initial_bytes),
                     dirty: saved.dirty,
                     edited: Instant::now(),
-                    frozen: saved.frozen,
+                    frozen,
+                    frozen_dirty: needs_sidecar_sync,
                     merge_ready: saved.merge_ready,
                 }
             }
@@ -163,6 +207,10 @@ impl NodeDocuments {
                     Some(bytes) => decode(bytes)?,
                     None => Document::new("Afterburn"),
                 };
+                let initial_bytes = match &disk {
+                    Some(bytes) => std::sync::Arc::new(bytes.clone()),
+                    None => std::sync::Arc::new(encode(&doc)?),
+                };
                 LiveSession {
                     id: id.clone(),
                     worktree,
@@ -172,10 +220,13 @@ impl NodeDocuments {
                     peers: BTreeMap::new(),
                     spotlight: None,
                     dirty: disk.is_none(),
+                    disk_dirty: disk.is_some(),
                     disk,
                     initial: doc,
+                    initial_bytes,
                     edited: Instant::now(),
                     frozen: None,
+                    frozen_dirty: false,
                     merge_ready: false,
                 }
             }
@@ -189,7 +240,7 @@ impl NodeDocuments {
             }
         }
         s.persist()?;
-        let metadata = s.metadata();
+        let metadata = s.metadata_active(true);
         self.sessions.insert(id, s);
         Ok(metadata)
     }
@@ -206,24 +257,95 @@ impl NodeDocuments {
         Ok(self.get(session)?.server.document().clone())
     }
 
+    #[allow(dead_code)]
     pub fn inspect(&self, session: &str, node: Option<NodeId>, depth: usize) -> Result<Value> {
+        self.inspect_mode(session, node, &[], depth, InspectMode::Full)
+    }
+
+    pub fn inspect_mode(
+        &self,
+        session: &str,
+        node: Option<NodeId>,
+        ids: &[NodeId],
+        depth: usize,
+        mode: InspectMode,
+    ) -> Result<Value> {
         let doc = self.get(session)?.server.document();
         let depth = depth.min(128);
+        if !ids.is_empty() {
+            let mut nodes = Vec::with_capacity(ids.len());
+            for &id in ids {
+                if !doc.contains(id) {
+                    return Err(Error::new(format!("unknown node {id}")));
+                }
+                nodes.push(figcraft_engine::inspect::node_json_mode(doc, id, depth, mode));
+            }
+            return Ok(json!({"nodes": nodes}));
+        }
         match node {
             Some(id) if !doc.contains(id) => Err(Error::new(format!("unknown node {id}"))),
-            Some(id) => Ok(figcraft_engine::inspect::node_json(doc, id, depth)),
-            None => Ok(json!({"name": doc.name, "pages": doc.pages.iter().map(|id|
-                figcraft_engine::inspect::node_json(doc, *id, depth)).collect::<Vec<_>>()})),
+            Some(id) => Ok(figcraft_engine::inspect::node_json_mode(doc, id, depth, mode)),
+            None => Ok(json!({
+                "name": doc.name,
+                "pages": doc
+                    .pages
+                    .iter()
+                    .map(|id| figcraft_engine::inspect::node_json_mode(doc, *id, depth, mode))
+                    .collect::<Vec<_>>()
+            })),
         }
     }
 
+    pub fn find_nodes(&self, session: &str, query: &Value) -> Result<Value> {
+        let doc = self.get(session)?.server.document();
+        Ok(figcraft_engine::inspect::find_nodes(doc, query))
+    }
+
+    pub fn lint(
+        &self,
+        session: &str,
+        root: Option<NodeId>,
+        page: Option<NodeId>,
+        max_issues: usize,
+    ) -> Result<Value> {
+        let s = self.get(session)?;
+        let doc = s.server.document();
+        let target = root
+            .or(page)
+            .or_else(|| doc.pages.first().copied())
+            .ok_or_else(|| Error::new("document has no pages"))?;
+        if !doc.contains(target) {
+            return Err(Error::new(format!("unknown node {target}")));
+        }
+        let max_issues = max_issues.clamp(1, 200);
+        let mut out = figcraft_engine::cmd::agent_draw::lint_subtree(doc, target, max_issues);
+        let existing = out["issues"].as_array().map_or(0, Vec::len);
+        let catalog_issues = crate::node_ui_sdk::lint_catalog_conformance(
+            doc,
+            target,
+            &s.worktree,
+            existing,
+            max_issues,
+        );
+        if !catalog_issues.is_empty() {
+            if let Some(arr) = out["issues"].as_array_mut() {
+                arr.extend(catalog_issues);
+                out["issueCount"] = json!(arr.len());
+            }
+        }
+        Ok(out)
+    }
+
     pub fn join(&mut self, session: &str, mut hello: Hello) -> Result<(u32, Vec<Outgoing>)> {
-        let mut s = self.get(session)?.clone();
         // Node sessions have no owner link or secret. Never retain caller-supplied tokens.
         if !hello.token.is_empty() {
             return Err(Error::new("node sessions do not use tokens"));
         }
         hello.file = session.to_string();
+        let s = self
+            .sessions
+            .get_mut(session)
+            .ok_or_else(|| unknown(session))?;
         let (peer, mut outgoing) = s.server.join(hello.clone()).map_err(refused)?;
         // Core Welcome lists peers; also hydrate cursors already present before this join.
         for (id, connected) in &s.peers {
@@ -247,7 +369,9 @@ impl NodeDocuments {
                 ack: None,
             },
         );
-        self.commit(s)?;
+        // Connected peers are ephemeral; persist only the monotonic next_client counter in a
+        // tiny sidecar instead of cloning and rewriting the full document cache on every join.
+        s.persist_next_client(peer.saturating_add(1))?;
         Ok((peer, outgoing))
     }
 
@@ -299,11 +423,12 @@ impl NodeDocuments {
         if let Some(reason) = crate::node_edit::locked(s.server.document(), command, params) {
             return Err(Error::new(reason));
         }
+        let resolved = resolve_code_params(&s.worktree, command, params, 0)?;
         let author = s.internal_peer()?;
         let mut doc = s.server.document().clone();
         doc.set_client_id(author);
         let mut engine = figcraft_engine::Session::with_document(doc);
-        let result = engine.execute(command, params).map_err(collab_error)?;
+        let result = engine.execute(command, &resolved).map_err(collab_error)?;
         let changes =
             figcraft_collab::diff(s.server.replica(), engine.doc().map_err(collab_error)?)
                 .map_err(collab_error)?
@@ -379,6 +504,7 @@ impl NodeDocuments {
             ));
         }
         s.frozen = Some(bytes.to_vec());
+        s.frozen_dirty = true;
         s.merge_ready = false;
         self.commit(s)?;
         let s = self.get(session)?;
@@ -425,7 +551,9 @@ impl NodeDocuments {
         let bytes = encode(s.server.document())?;
         s.write_design(&bytes)?;
         s.disk = Some(bytes);
+        s.disk_dirty = true;
         s.frozen = None;
+        s.frozen_dirty = true;
         s.merge_ready = false;
         s.dirty = false;
         self.commit(s)?;
@@ -461,6 +589,7 @@ impl NodeDocuments {
         // the old authority, and finish_sync can merge the new disk against its original base.
         s.write_design(&bytes)?;
         s.frozen = Some(bytes);
+        s.frozen_dirty = true;
         s.merge_ready = true;
         self.commit(s)?;
         Ok(outcome)
@@ -478,7 +607,9 @@ impl NodeDocuments {
         let bytes = encode(s.server.document())?;
         s.write_design(&bytes)?;
         s.disk = Some(bytes);
+        s.disk_dirty = true;
         s.frozen = None;
+        s.frozen_dirty = true;
         s.merge_ready = false;
         s.dirty = false;
         self.commit(s)?;
@@ -506,23 +637,41 @@ impl NodeDocuments {
         let ids: Vec<_> = self.sessions.keys().cloned().collect();
         let mut updates = Vec::new();
         for id in ids {
-            let result = (|| -> Result<Vec<Outgoing>> {
-                let mut s = self.get(&id)?.clone();
-                if !s.active() || s.frozen.is_some() {
-                    return Ok(Vec::new());
+            let (active, frozen, needs_save, disk_changed) = {
+                let Some(s) = self.sessions.get(&id) else {
+                    continue;
+                };
+                let active = s.active();
+                let frozen = s.frozen.is_some();
+                if !active || frozen {
+                    (active, frozen, false, false)
+                } else {
+                    let needs_save = s.dirty && s.edited.elapsed() >= SAVE_DELAY;
+                    let disk_changed = match read_optional(&s.worktree.join(DESIGN_PATH)) {
+                        Ok(actual) => actual != s.disk,
+                        Err(_) => true,
+                    };
+                    (active, frozen, needs_save, disk_changed)
                 }
-                let old_disk = s.disk.clone();
-                let outcome = s.refresh(&[])?;
-                require_resolved(&outcome)?;
-                let save = s.dirty && s.edited.elapsed() >= SAVE_DELAY;
-                if save {
-                    s.save_live()?;
-                }
-                if save || s.disk != old_disk || !outcome.outgoing.is_empty() {
-                    self.commit(s)?;
-                }
-                Ok(outcome.outgoing)
-            })();
+            };
+            let result = if !active || frozen || (!needs_save && !disk_changed) {
+                Ok(Vec::new())
+            } else {
+                (|| -> Result<Vec<Outgoing>> {
+                    let mut s = self.get(&id)?.clone();
+                    let old_disk = s.disk.clone();
+                    let outcome = s.refresh(&[])?;
+                    require_resolved(&outcome)?;
+                    let save = s.dirty && s.edited.elapsed() >= SAVE_DELAY;
+                    if save {
+                        s.save_live()?;
+                    }
+                    if save || s.disk != old_disk || !outcome.outgoing.is_empty() {
+                        self.commit(s)?;
+                    }
+                    Ok(outcome.outgoing)
+                })()
+            };
             if let Some(s) = self.sessions.get(&id) {
                 let (outgoing, error) = match result {
                     Ok(outgoing) => (outgoing, None),
@@ -532,7 +681,7 @@ impl NodeDocuments {
                     session: id,
                     outgoing,
                     error,
-                    metadata: s.metadata(),
+                    metadata: s.metadata_active(active),
                 });
             }
         }
@@ -543,7 +692,7 @@ impl NodeDocuments {
         self.sessions.get(id).ok_or_else(|| unknown(id))
     }
 
-    fn commit(&mut self, s: LiveSession) -> Result<()> {
+    fn commit(&mut self, mut s: LiveSession) -> Result<()> {
         s.persist()?;
         self.sessions.insert(s.id.clone(), s);
         Ok(())
@@ -573,19 +722,32 @@ impl LiveSession {
     }
 
     fn metadata(&self) -> SessionMetadata {
+        self.metadata_active(self.active())
+    }
+
+    fn metadata_active(&self, active: bool) -> SessionMetadata {
         SessionMetadata {
             id: self.id.clone(),
             worktree: self.worktree.clone(),
             branch: self.branch.clone(),
             seq: self.server.seq(),
             dirty: self.dirty,
-            active: self.active(),
+            active,
             sync_prepared: self.frozen.is_some(),
             merge_ready: self.merge_ready,
         }
     }
 
     fn active(&self) -> bool {
+        // Fast path: read `<git_dir>/HEAD` directly instead of spawning `git.exe` on every tick.
+        if let Some(branch) = self
+            .cache
+            .parent()
+            .and_then(Path::parent)
+            .and_then(read_head_branch)
+        {
+            return branch == self.branch;
+        }
         current_branch(&self.worktree).is_ok_and(|b| b == self.branch)
     }
 
@@ -604,22 +766,61 @@ impl LiveSession {
         self.edited = Instant::now();
     }
 
-    fn persist(&self) -> Result<()> {
+    fn persist(&mut self) -> Result<()> {
+        if let Some(parent) = self.cache.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let initial_path = sidecar_path(&self.cache, "initial.bin");
+        if !initial_path.is_file() {
+            atomic_write(&initial_path, &self.initial_bytes)?;
+        }
+        if self.disk_dirty {
+            let disk_path = sidecar_path(&self.cache, "disk.bin");
+            match &self.disk {
+                Some(bytes) => atomic_write(&disk_path, bytes)?,
+                None => {
+                    let _ = std::fs::remove_file(&disk_path);
+                }
+            }
+            self.disk_dirty = false;
+        }
+        if self.frozen_dirty {
+            let frozen_path = sidecar_path(&self.cache, "frozen.bin");
+            match &self.frozen {
+                Some(bytes) => atomic_write(&frozen_path, bytes)?,
+                None => {
+                    let _ = std::fs::remove_file(&frozen_path);
+                }
+            }
+            self.frozen_dirty = false;
+        }
         let saved = Cache {
             version: CACHE_VERSION,
             worktree: self.worktree.clone(),
             branch: self.branch.clone(),
             authority: self.server.state().map_err(collab_error)?,
-            disk: self.disk.clone(),
-            initial: encode(&self.initial)?,
+            disk: None,
+            initial: Vec::new(),
+            has_disk: self.disk.is_some(),
             dirty: self.dirty,
-            frozen: self.frozen.clone(),
+            frozen: None,
+            has_frozen: self.frozen.is_some(),
             merge_ready: self.merge_ready,
         };
-        if let Some(parent) = self.cache.parent() {
+        atomic_write(&self.cache, &serde_json::to_vec(&saved)?)
+    }
+
+    fn persist_next_client(&self, next: u32) -> Result<()> {
+        let path = next_client_path(&self.cache);
+        if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        atomic_write(&self.cache, &serde_json::to_vec(&saved)?)
+        let current = read_next_client(&self.cache)?.unwrap_or(0);
+        if next <= current {
+            return Ok(());
+        }
+        std::fs::write(&path, next.to_string().as_bytes())?;
+        Ok(())
     }
 
     fn write_design(&self, bytes: &[u8]) -> Result<()> {
@@ -642,6 +843,7 @@ impl LiveSession {
         }
         self.write_design(&bytes)?;
         self.disk = Some(bytes);
+        self.disk_dirty = true;
         self.dirty = false;
         Ok(())
     }
@@ -666,6 +868,7 @@ impl LiveSession {
         let outcome = self.merge_document(&base, &incoming_doc, picks)?;
         if outcome.conflicts.is_empty() {
             self.disk = actual;
+            self.disk_dirty = true;
             self.dirty = !figcraft_collab::diff(
                 &figcraft_collab::Replica::new(incoming_doc),
                 self.server.document(),
@@ -893,6 +1096,14 @@ fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
 /// Staging file + fsync + atomic rename from FigCraft; then fsync the containing directory.
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     figcraft_format::write_file_atomic(path, bytes)?;
+    // Windows `FlushFileBuffers` (`sync_all`) requires write access; `File::open` is read-only
+    // and fails with ERROR_ACCESS_DENIED (os error 5).
+    #[cfg(windows)]
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .sync_all()?;
+    #[cfg(not(windows))]
     std::fs::File::open(path)?.sync_all()?;
     #[cfg(unix)]
     if let Some(parent) = path.parent() {
@@ -926,6 +1137,19 @@ fn git(path: &Path, args: &[&str]) -> Result<String> {
         .trim_end_matches(['\r', '\n'])
         .to_string())
 }
+fn read_head_branch(git_dir: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let line = head.trim();
+    if let Some(branch) = line.strip_prefix("ref: refs/heads/") {
+        if !branch.is_empty() {
+            return Some(branch.to_owned());
+        }
+    } else if line.len() >= 40 && line.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Some(format!("detached:{line}"));
+    }
+    None
+}
+
 fn current_branch(path: &Path) -> Result<String> {
     match git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"]) {
         Ok(branch) => Ok(branch),
@@ -935,6 +1159,21 @@ fn current_branch(path: &Path) -> Result<String> {
         )),
     }
 }
+fn next_client_path(cache: &Path) -> PathBuf {
+    let mut name = cache.as_os_str().to_os_string();
+    name.push(".next_client");
+    PathBuf::from(name)
+}
+
+fn read_next_client(cache: &Path) -> Result<Option<u32>> {
+    match read_optional(&next_client_path(cache))? {
+        Some(bytes) => Ok(std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())),
+        None => Ok(None),
+    }
+}
+
 fn identity(path: &Path) -> Result<(PathBuf, String, PathBuf)> {
     let path = path.canonicalize()?;
     let dir = if path.is_file() {
@@ -943,9 +1182,48 @@ fn identity(path: &Path) -> Result<(PathBuf, String, PathBuf)> {
     } else {
         &path
     };
-    let worktree = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"])?).canonicalize()?;
+    if let Ok(out) = git(
+        dir,
+        &[
+            "rev-parse",
+            "--show-toplevel",
+            "--absolute-git-dir",
+            "--symbolic-full-name",
+            "HEAD",
+        ],
+    ) {
+        let mut lines = out.lines();
+        if let (Some(top), Some(git_dir), Some(head_ref)) =
+            (lines.next(), lines.next(), lines.next())
+        {
+            let worktree = PathBuf::from(top).canonicalize()?;
+            let branch = if let Some(short) = head_ref.strip_prefix("refs/heads/") {
+                short.to_owned()
+            } else {
+                current_branch(&worktree)?
+            };
+            return Ok((
+                worktree,
+                branch,
+                PathBuf::from(git_dir).join("afterburn-node"),
+            ));
+        }
+    }
+    // Unborn repository (no commits yet): resolve worktree and git-dir without `HEAD`.
+    let out = git(dir, &["rev-parse", "--show-toplevel", "--absolute-git-dir"])?;
+    let mut lines = out.lines();
+    let worktree = PathBuf::from(
+        lines
+            .next()
+            .ok_or_else(|| Error::new("git rev-parse missing worktree"))?,
+    )
+    .canonicalize()?;
+    let git_dir = PathBuf::from(
+        lines
+            .next()
+            .ok_or_else(|| Error::new("git rev-parse missing git dir"))?,
+    );
     let branch = current_branch(&worktree)?;
-    let git_dir = PathBuf::from(git(&worktree, &["rev-parse", "--absolute-git-dir"])?);
     Ok((worktree, branch, git_dir.join("afterburn-node")))
 }
 
@@ -985,6 +1263,8 @@ fn validate_command(command: &str, params: &Value, depth: usize) -> Result<()> {
     let allowed = matches!(
         family,
         "node"
+            | "tree"
+            | "code"
             | "text"
             | "shape"
             | "frame"
@@ -1009,7 +1289,8 @@ fn validate_command(command: &str, params: &Value, depth: usize) -> Result<()> {
             | "image"
     ) || matches!(
         command,
-        "edit.delete"
+        "svg.insert"
+            | "edit.delete"
             | "edit.duplicate"
             | "edit.copy"
             | "edit.cut"
@@ -1033,25 +1314,270 @@ fn validate_command(command: &str, params: &Value, depth: usize) -> Result<()> {
     Ok(())
 }
 
-/// Render layers (or a page) of a copy of the live design as a PNG. Nothing is written to disk
-/// and no session is edited. Returns FigCraft's export result (`data` in base64).
-pub fn render(doc: Document, ids: &[u64], page: Option<u64>, scale: f64) -> Result<Value> {
-    let mut engine = figcraft_engine::Session::with_document(doc);
-    if let Some(page) = page {
-        engine
-            .execute("page.select", &json!({"id": page}))
-            .map_err(collab_error)?;
+/// Resolve `file` (+ optional `lines: [start, end]`) inside `code.create` or `type: "code"`
+/// nodes of `tree.create` / `command.batch` by reading directly from `worktree` (sandboxed inside
+/// the worktree root so agents never burn tokens copying source code into tool arguments).
+fn resolve_code_params(worktree: &Path, command: &str, params: &Value, depth: usize) -> Result<Value> {
+    if depth > 32 {
+        return Ok(params.clone());
     }
-    let scale = if scale.is_finite() {
+    match command {
+        "code.create" => {
+            let mut out = params.clone();
+            resolve_code_node(worktree, &mut out)?;
+            Ok(out)
+        }
+        "tree.create" => {
+            let mut out = params.clone();
+            if let Some(nodes) = out.get_mut("nodes").and_then(Value::as_array_mut) {
+                resolve_tree_code_nodes(worktree, nodes, 0)?;
+            }
+            Ok(out)
+        }
+        "command.batch" => {
+            let mut out = params.clone();
+            if let Some(steps) = out.get_mut("commands").and_then(Value::as_array_mut) {
+                for step in steps {
+                    let sub_cmd = step
+                        .get("command")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    if matches!(sub_cmd.as_str(), "code.create" | "tree.create" | "command.batch") {
+                        let sub_params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+                        let resolved = resolve_code_params(worktree, &sub_cmd, &sub_params, depth + 1)?;
+                        step["params"] = resolved;
+                    }
+                }
+            }
+            Ok(out)
+        }
+        _ => Ok(params.clone()),
+    }
+}
+
+fn resolve_tree_code_nodes(worktree: &Path, nodes: &mut [Value], depth: usize) -> Result<()> {
+    if depth > 64 {
+        return Ok(());
+    }
+    for node in nodes {
+        let is_code = node
+            .get("type")
+            .and_then(Value::as_str)
+            .map(|t| t.eq_ignore_ascii_case("code") || t.eq_ignore_ascii_case("codeblock"))
+            .unwrap_or(false);
+        if is_code {
+            resolve_code_node(worktree, node)?;
+        }
+        if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+            resolve_tree_code_nodes(worktree, children, depth + 1)?;
+        }
+    }
+    Ok(())
+}
+
+fn parse_file_and_lines(file_spec: &str, lines_val: Option<&Value>) -> (String, Option<(usize, usize)>) {
+    if let Some(arr) = lines_val.and_then(Value::as_array) {
+        if let (Some(a), Some(b)) = (arr.first().and_then(Value::as_u64), arr.get(1).and_then(Value::as_u64)) {
+            let start = (a as usize).max(1);
+            let end = (b as usize).max(start);
+            return (file_spec.to_string(), Some((start, end)));
+        }
+    }
+    // Support `"contracts/Vault.sol:12-40"` shorthand.
+    if let Some((path_part, range_part)) = file_spec.rsplit_once(':') {
+        if let Some((a, b)) = range_part.split_once('-') {
+            if let (Ok(start), Ok(end)) = (a.trim().parse::<usize>(), b.trim().parse::<usize>()) {
+                let s = start.max(1);
+                let e = end.max(s);
+                return (path_part.to_string(), Some((s, e)));
+            }
+        } else if let Ok(line) = range_part.trim().parse::<usize>() {
+            let s = line.max(1);
+            return (path_part.to_string(), Some((s, s)));
+        }
+    }
+    (file_spec.to_string(), None)
+}
+
+fn resolve_code_node(worktree: &Path, node: &mut Value) -> Result<()> {
+    let Some(obj) = node.as_object_mut() else {
+        return Ok(());
+    };
+    let has_code = obj
+        .get("code")
+        .or_else(|| obj.get("text"))
+        .and_then(Value::as_str)
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+    if has_code {
+        return Ok(());
+    }
+    let Some(file_raw) = obj.get("file").and_then(Value::as_str).map(str::to_owned) else {
+        return Ok(());
+    };
+    let (rel_path, range) = parse_file_and_lines(&file_raw, obj.get("lines"));
+    let candidate = if Path::new(&rel_path).is_absolute() {
+        PathBuf::from(&rel_path)
+    } else {
+        worktree.join(&rel_path)
+    };
+    let canonical = candidate
+        .canonicalize()
+        .map_err(|e| Error::new(format!("code block file {rel_path:?}: {e}")))?;
+    let root = worktree.canonicalize().unwrap_or_else(|_| worktree.to_path_buf());
+    if !canonical.starts_with(&root) {
+        return Err(Error::new(format!(
+            "code block file {rel_path:?} must be inside the worktree"
+        )));
+    }
+    let meta = std::fs::metadata(&canonical)?;
+    if meta.len() > 2 * 1024 * 1024 {
+        return Err(Error::new(format!(
+            "code block file {rel_path:?} exceeds 2 MiB; pass `lines: [start, end]` or use a smaller file"
+        )));
+    }
+    let contents = std::fs::read_to_string(&canonical)
+        .map_err(|e| Error::new(format!("cannot read {rel_path:?} as UTF-8: {e}")))?;
+    let all_lines: Vec<&str> = contents.lines().collect();
+    let (start_line, end_line) = match range {
+        Some((s, e)) => (s.max(1), e.min(all_lines.len()).min(s.saturating_add(249))),
+        None => (1, all_lines.len().min(200)),
+    };
+    if all_lines.is_empty() || start_line > all_lines.len() {
+        return Err(Error::new(format!(
+            "code block file {rel_path:?} has {} lines (requested start {start_line})",
+            all_lines.len()
+        )));
+    }
+    let snippet = all_lines[(start_line - 1)..end_line].join("\n");
+    obj.insert("code".into(), json!(snippet));
+    if !obj.contains_key("startLine") {
+        obj.insert("startLine".into(), json!(start_line));
+    }
+    if !obj.contains_key("title") {
+        obj.insert("title".into(), json!(format!("{rel_path}:{start_line}-{end_line}")));
+    }
+    Ok(())
+}
+
+fn sidecar_path(cache: &Path, suffix: &str) -> PathBuf {
+    let mut path = cache.as_os_str().to_os_string();
+    path.push(".");
+    path.push(suffix);
+    PathBuf::from(path)
+}
+
+/// Render layers (or a page, or a `[x, y, w, h]` region) of a copy of the live design.
+/// Nothing is written to disk and no session is edited.
+/// Supports `max_size` clamping, `rect` region crop, and `png | jpg | webp` encoding.
+pub fn render(
+    doc: Document,
+    ids: &[u64],
+    page: Option<u64>,
+    scale: f64,
+    max_size: Option<u32>,
+    rect: Option<[f64; 4]>,
+    format: Option<&str>,
+) -> Result<Value> {
+    let target_page = match page {
+        Some(p) => {
+            let pid = NodeId(p);
+            if !doc.contains(pid) {
+                return Err(Error::new(format!("unknown page {p}")));
+            }
+            pid
+        }
+        None => doc
+            .pages
+            .first()
+            .copied()
+            .ok_or_else(|| Error::new("document has no pages"))?,
+    };
+    let export_format = match format.unwrap_or("png").trim().to_ascii_lowercase().as_str() {
+        "png" => ExportFormat::Png,
+        "jpg" | "jpeg" => ExportFormat::Jpg,
+        "webp" => ExportFormat::Webp,
+        other => {
+            return Err(Error::new(format!(
+                "unsupported render format {other:?}; use png, jpg or webp"
+            )));
+        }
+    };
+    let requested_scale = if scale.is_finite() {
         scale.clamp(0.05, 4.0)
     } else {
         1.0
     };
-    let mut params = json!({"format": "png", "scale": scale});
-    if !ids.is_empty() {
-        params["ids"] = json!(ids);
+    let node_ids: Vec<NodeId> = ids.iter().copied().map(NodeId).collect();
+    for &id in &node_ids {
+        if !doc.contains(id) {
+            return Err(Error::new(format!("unknown node {id}")));
+        }
     }
-    engine.execute("file.export", &params).map_err(collab_error)
+
+    let area = if let Some([x, y, w, h]) = rect {
+        if ![x, y, w, h].iter().all(|v| v.is_finite()) || w <= 0.0 || h <= 0.0 {
+            return Err(Error::new("`rect` must be [x, y, w, h] with positive finite w, h"));
+        }
+        figcraft_geom::Rect::new(x, y, x + w, y + h)
+    } else if !node_ids.is_empty() {
+        node_ids
+            .iter()
+            .filter_map(|id| figcraft_render::raster_bounds(&doc, *id).or_else(|| doc.world_bounds(*id)))
+            .reduce(|a, b| a.union(b))
+            .ok_or_else(|| Error::new("selected layers have no renderable bounds"))?
+    } else {
+        let children = doc
+            .node(target_page)
+            .map(|p| p.children.clone())
+            .unwrap_or_default();
+        children
+            .iter()
+            .filter_map(|id| figcraft_render::raster_bounds(&doc, *id).or_else(|| doc.world_bounds(*id)))
+            .reduce(|a, b| a.union(b))
+            .ok_or_else(|| Error::new("page has no renderable layers"))?
+    };
+
+    let mut used_scale = requested_scale;
+    if let Some(max_side) = max_size.filter(|&m| m > 0) {
+        let longest = area.width().max(area.height()).max(1.0);
+        let max_scale = f64::from(max_side) / longest;
+        if max_scale.is_finite() && max_scale > 0.0 {
+            used_scale = used_scale.min(max_scale).max(0.05);
+        }
+    }
+
+    let pix = if node_ids.is_empty() {
+        let width = (area.width() * used_scale - 1e-6).ceil().clamp(1.0, 16_384.0) as u32;
+        let height = (area.height() * used_scale - 1e-6).ceil().clamp(1.0, 16_384.0) as u32;
+        let view = figcraft_render::View {
+            origin: (area.x0, area.y0),
+            scale: used_scale,
+            width,
+            height,
+        };
+        figcraft_render::render_view(
+            &doc,
+            target_page,
+            &view,
+            &figcraft_render::Options::default(),
+        )
+        .ok_or_else(|| Error::new("render failed (empty or too large)"))?
+    } else {
+        figcraft_render::render_area(&doc, &node_ids, area, used_scale)
+            .ok_or_else(|| Error::new("render failed (empty or too large)"))?
+    };
+
+    let bytes = figcraft_render::encode_export(&pix, export_format, doc.color_profile)
+        .map_err(Error::new)?;
+    Ok(json!({
+        "format": export_format.ext(),
+        "width": pix.width(),
+        "height": pix.height(),
+        "scale": (used_scale * 1000.0).round() / 1000.0,
+        "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
+    }))
 }
 
 #[cfg(test)]

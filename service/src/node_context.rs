@@ -33,13 +33,26 @@ pub struct Request<'a> {
 pub fn render(doc: &Document, request: &Request<'_>) -> String {
     let mut out = format!(
         "AFTERBURN CONTEXT\nWorktree: {} · Branch: {} · Node: {} · Session: {}\n\
-         Use the afterburn skill (~/.claude/skills/afterburn/SKILL.md, or ~/.agents/skills/afterburn/SKILL.md): it lists the tools and how each kind of work finishes. \
+         Use the afterburn skill (~/.claude/skills/afterburn/SKILL.md, ~/.agents/skills/afterburn/SKILL.md, or ~/.hermes/skills/afterburn/SKILL.md): it lists the tools and how each kind of work finishes. \
          Only the node writes .afterburn/map.figcraft. Keep names stable and source claims.\n",
         one_line(request.worktree),
         one_line(request.branch),
         one_line(request.node),
         one_line(request.session),
     );
+    if let Some(cat) = crate::node_ui_sdk::summarize_repo_catalog(std::path::Path::new(request.worktree)) {
+        out.push_str(&format!(
+            "UI catalog: {}, {} house components. Call lookup_ui before drawing app screens and tag frames with afterburn.ui_component.\n",
+            one_line(&cat.catalog_id),
+            cat.component_count,
+        ));
+        if let Some(instructions) = cat.instructions {
+            out.push_str(&format!(
+                "UI catalog instructions: {}\n",
+                shorten(&one_line(&instructions), 600)
+            ));
+        }
+    }
     // Trust a page the client named: a page created for this prompt may be newer than the
     // snapshot this packet renders from. Dropping it would widen a one-page task to the whole map.
     let page = request.page.or_else(|| {
@@ -431,5 +444,45 @@ mod tests {
             "{text}"
         );
         assert!(!render(&doc, &request(Some(backend), &[])).contains("Mark its mode"));
+    }
+
+    #[test]
+    fn repo_ui_catalog_adds_summary_and_instructions_to_context() {
+        let (doc, backend, _, _) = doc();
+        let dir = std::env::temp_dir().join(format!("afterburn_ctx_cat_{}", std::process::id()));
+        let ab = dir.join(".afterburn");
+        std::fs::create_dir_all(&ab).unwrap();
+        std::fs::write(
+            ab.join("ui-catalog.json"),
+            r#"{
+              "catalogId": "demo.vault.v1",
+              "instructions": "Use plain words and no rounded cards.",
+              "components": {
+                "PageHero": {"description": "Built."},
+                "AnswerStrip": {"description": "Proposed."},
+                "Modal": {"status": "not-used", "description": "Not used in the vault."}
+              }
+            }"#,
+        )
+        .unwrap();
+
+        let wt = dir.to_string_lossy().into_owned();
+        let text = render(
+            &doc,
+            &Request {
+                worktree: &wt,
+                ..request(Some(backend), &[])
+            },
+        );
+        assert!(
+            text.contains("UI catalog: demo.vault.v1, 2 house components."),
+            "{text}"
+        );
+        assert!(
+            text.contains("UI catalog instructions: Use plain words and no rounded cards."),
+            "{text}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

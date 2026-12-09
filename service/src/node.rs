@@ -524,6 +524,10 @@ impl Node {
                 let max_issues = req["maxIssues"].as_u64().unwrap_or(50).clamp(1, 200) as usize;
                 Ok(lock(&self.docs)?.lint(&session, root, page, max_issues)?)
             }
+            "ui.lookup" => {
+                let wt = req["path"].as_str().map(std::path::Path::new);
+                Ok(crate::node_ui_sdk::lookup(req, wt))
+            }
             "session.render" => {
                 let session = self.session(req)?;
                 let ids: Vec<u64> = req["ids"]

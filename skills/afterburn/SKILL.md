@@ -17,24 +17,31 @@ Start the stdio MCP adapter on the machine that owns the worktree:
 afterburn-node mcp --path /absolute/worktree
 ```
 
-Tools: `inspect_document`, `get_node`, `create_node`, `set_properties`, `run_command`,
-`list_commands`, `screenshot`, `add_video`, `apply_edit`, `video_frames`, `video_probe`, `node_request`. Discover command parameters with `list_commands`.
-`run_command` applies a FigCraft command through the authoritative session and broadcasts the
-changes. Use `command.batch` for selection-dependent steps. Inspect before and after editing, and
-look at your work with `screenshot` (a PNG of layers or a page; it writes nothing).
+Tools: `draw`, `create_code_block`, `batch`, `patch_nodes`, `insert_svg`, `lint_page`, `find_nodes`,
+`inspect_document`, `get_node`, `create_node`, `set_properties`, `run_command`, `list_commands`,
+`screenshot`, `add_video`, `apply_edit`, `video_frames`, `video_probe`, `lookup_ui`, `node_request`. Discover
+command parameters with `list_commands`.
+- **UI component selection (`lookup_ui`) & catalog conformance**: when designing web, desktop, iOS, or Android application screens, call `lookup_ui` with `{platform, query, stack?, category?}` before `draw` to pick idiomatic components from Afterburn's bundled A2UI v1.0 catalog + multi-platform UX/accessibility/chart guidelines (automatically merged with `<worktree>/.afterburn/ui-catalog.json` if present, including any repo-level `"guidelines": [...]` array and custom `stackMapping` keys). Tag drawn UI component frames with `pluginData: {"afterburn.ui_component": "<ComponentName>", "afterburn.ui_platform": "<platform>"}` so Burn maps them directly to the target stack. Mark UI-screen containers with `pluginData: {"afterburn.ui_screen": "true"}` (or opt a whole page in with `afterburn.ui_catalog_enforce: "true"`) so `lint_page` enforces catalog conformance (`unknown_ui_component`, `not_used_ui_component` for entries with `"status": "not-used"` or `"Not used..."` descriptions, and `untagged_ui_component` inside UI screens without flagging architecture diagrams).
+- Prefer `draw` (`tree.create`) to build nested cards/diagrams in **one** call and one undo step: pass reusable `styles`, short keys (`w`, `h`, `r`, `pad`, `size`, `weight`, `font`, `align`, `color`, `bg`, `strokeW`, `dashed`), nested `children` (including first-class `type: "code"` blocks), named `ref`s, auto-routed `edges` (`[{from, to, routing?, label?, arrow?, color?, dashed?}]`), and `lint: true`.
+- **First-class code blocks (`create_code_block` or `type: "code"` inside `draw`)**: never draw code snippets manually with plain rectangles and unstyled text. Use `create_code_block` (`code.create`) or a `{"type": "code", ...}` child inside `draw` — it auto-formats/prettifies (`format: true`), renders a header bar + line-number gutter + optional `highlightLines` bands, and syntax-highlights **Solidity** (`solidity`/`sol`), Rust, TypeScript/JavaScript, Python, Go, SQL, JSON, YAML, TOML, Bash, Protobuf, and Diff. To spend **zero tokens** copying repo code, pass `file: "contracts/Vault.sol"` + `lines: [12, 40]` (or `"contracts/Vault.sol:12-40"`) and omit `code` — `afterburn-node` reads the lines directly from the worktree, infers the language from the extension, and sets `startLine` and the header automatically.
+- Prefer `patch_nodes` (`node.patch`) to edit multiple distinct layers in one call, `insert_svg` (`svg.insert`) for inline icons/charts, and `batch` (`command.batch`, supporting `{"$step": n}` references to earlier steps) for multi-step commands.
+- Prefer `inspect_document` / `get_node` (supports `id` or `ids: [...]`) with `mode: "outline"` (smallest) or `"layout"` (default, compact) and `find_nodes` over dumping full trees.
+- Run `lint_page` (`session.lint`) right after drawing to catch text overflow, clipped children, z-order occlusion, overlaps, arrow-text crossings, and low contrast in milliseconds before taking a `screenshot` (which supports `maxSize`, `rect: [x, y, w, h]` region crops, and `format: "png" | "jpg" | "webp"`).
 
 The CLI also exposes the protocol:
 
 ```sh
 afterburn-node request '{"method":"open","path":"/absolute/worktree"}'
 afterburn-node request '{"method":"session.inspect","session":"SESSION","depth":8}'
+afterburn-node request '{"method":"session.commands","session":"SESSION"}'
+afterburn-node request '{"method":"session.render","session":"SESSION","page":123,"scale":1.0}'
 afterburn-node request '{"method":"diff","session":"SESSION","page":123,"offset":0,"limit":200}'
 afterburn-node request '{"method":"session.command","session":"SESSION","command":"node.set","params":{"ids":[123],"name":"New name"}}'
 ```
 
-Use the actual session ID returned by `open`. `--address` selects a node reached through an
-existing SSH tunnel; the default is `127.0.0.1:47822`. The CLI adds the protocol version and
-request ID. After checking out another branch, reopen the worktree to use its session.
+Use the actual session ID returned by `open`. `session.commands` is the CLI equivalent of `list_commands` (entries use key `id`); `session.render` is the CLI equivalent of `screenshot` (returns base64 PNG in `data`). `--address` selects a node reached through an existing SSH tunnel; the default is `127.0.0.1:47822` (or `AFTERBURN_NODE`). The CLI adds `version: 1` and `id: 1`. After checking out another branch, reopen the worktree to use its session.
+
+When a user references labels, flow numbers, or cards from an existing map (e.g. "Flow 3 on the Overview screen"), inspect the map first before answering from code or external docs alone—map labels may be diagram-specific groupings. For read-only inspection when `afterburn-node` is not running, `.afterburn/map.figcraft` is a ZIP archive whose `document.json` can be parsed with Python (`zipfile` + `json`); never modify it directly.
 
 ## Comments and scope
 
@@ -109,8 +116,69 @@ prescribed; a wall of text cards is the thing to avoid. A design is its own pict
 diagram that explains it. Check the result with `screenshot`.
 
 Every factual card needs a repository source. Read the implementation before claiming behavior.
-Keep one claim per card and explain it plainly. Label proposals as proposals. Do not edit
+When MCP sources (Confluence, GitHub, Jira) are available, scan them alongside the codebase for
+full end-to-end context—and when a recent code commit conflicts with an older doc, the newest code
+wins. Keep one claim per card and explain it plainly. Label proposals as proposals. Do not edit
 `.afterburn/map.figcraft` directly or use the obsolete model renderer for live jobs.
+
+## Drawing programmatically (Python + `command.batch`)
+
+Use single MCP tools (`get_node`, `set_properties`, `create_node`) for reading cards and small
+tweaks (1–10 nodes). For new pages or dense diagrams (20+ nodes), drive the node from a short
+Python script using `command.batch`—code handles column math, proportional bars, and reusable
+helpers (cards, pills, arrows) cleanly without flooding context with hand-computed JSON.
+
+The node speaks newline-delimited JSON on `127.0.0.1:47822` (or `AFTERBURN_NODE`, 16 MiB frame
+limit), so Python can talk to it directly without `afterburn-node` on PATH and without hitting
+Windows' 32 KB CLI argument limit (if shelling out to `afterburn-node request`, chunk
+`command.batch` to ~60 commands per call; keep using `afterburn-node request` for `record`, which
+injects `HERDR_PANE_ID` and `HERDR_WORKSPACE_ID`):
+
+```python
+import socket, json
+
+def ab_req(payload, host="127.0.0.1", port=47822):
+    msg = dict(payload, id=1, version=1)
+    with socket.create_connection((host, port), timeout=180) as s:
+        s.sendall((json.dumps(msg) + "\n").encode("utf-8"))
+        for line in s.makefile("r", encoding="utf-8"):
+            reply = json.loads(line)
+            if reply.get("id") == 1:
+                if not reply.get("ok"):
+                    raise RuntimeError(reply)
+                return reply
+    raise RuntimeError("node closed connection")
+
+def ab_batch(session, label, commands):
+    return ab_req({"method": "session.command", "session": session,
+                   "command": "command.batch", "params": {"label": label, "commands": commands}})
+```
+
+Rules for clean programmatic canvas builds:
+
+- **One-shot declarative trees (`draw` / `tree.create`) & `$step` batches**: prefer `tree.create`
+  with nested `children`, reusable `styles`, and `edges` (one call, one undo step, children always
+  parented cleanly above their container in z-order). When using `command.batch`, later steps can
+  reference earlier results directly via `{"$step": n}` (0-based, optional `"field"`), and pass
+  `"select": false` on `node.create`.
+- **Flat vector paths**: omit `width` and `height` on `node.create` with `type: "vector"` so
+  FigCraft derives bounds from the SVG `path` (passing a dimension on a horizontal or vertical line
+  fails with `can't size a path with no vertical/horizontal extent`). Prefer `tree.create` `edges`
+  for routed connectors + arrowheads + label pills, or `svg.insert` for inline icons/charts.
+- **Match the existing deck**: inspect an existing page (`session.inspect` depth 2, `mode: "layout"`)
+  to reuse its page background (`page.setBackground`), board width, header palette, font family, and
+  corner radii before adding a new page.
+- **Visual primitives over text walls**: use segmented horizontal bars (pricing, budgets,
+  latencies), before-vs-after proportional block strips (diffs, dilution, migrations),
+  entity-and-arrow swimlanes (solid vs dashed for forward/return flows), timelines (place tick
+  markers strictly below top labels so lines never strike through text), and color-coded matrices.
+  When overlaying multiple color-coded flows across architecture cards, add a flow legend bar,
+  embed matching flow chips on each touched card, route parallel orthogonal tracks with staggered
+  tags, and place label pills last in z-order in open whitespace so lines never cross pill text.
+- **Lint first, then targeted screenshot crop**: run `lint_page` (or `lint: true` on `draw`) to fix
+  text overflow, clipped children, z-order occlusion, overlaps, arrow crossings, and low contrast in
+  one `patch_nodes` call, then verify visually with `screenshot` (`maxSize` for full page, `rect: [x,y,w,h]`
+  for zoomed region crops — no manual Python image cropping needed).
 
 ## Three kinds of comment work
 
