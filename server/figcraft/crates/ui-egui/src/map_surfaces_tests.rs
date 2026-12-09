@@ -50,6 +50,7 @@ fn map_registry_has_exact_agreed_ids_and_parseable_platform_bindings() {
         "undo",
         "redo",
         "copy",
+        "copyCardId",
         "copyImage",
         "copyForMiro",
         "copyPageForMiro",
@@ -132,6 +133,7 @@ fn palette_only_actions_and_platform_help_are_explicit() {
     assert_eq!(
         palette_only,
         BTreeSet::from([
+            "map.copyCardId",
             "map.switchWorktree",
             "map.focusComposer",
             "map.newSubpage",
@@ -213,7 +215,7 @@ fn field_actions_and_editor_commands_cannot_activate_from_map_palette() {
         assert_eq!(app.session.selection(), selection);
         assert!(app.session.prefs.recent_actions.is_empty());
     }
-    for id in ["map.copy", "map.copyImage", "map.zoomSelection", "map.openDetail"] {
+    for id in ["map.copy", "map.copyCardId", "map.copyImage", "map.zoomSelection", "map.openDetail"] {
         assert!(!catalog::enabled(&app, catalog::find(id).unwrap()), "selection required: {id}");
     }
 }
@@ -223,6 +225,7 @@ fn context_actions_and_menu_aliases_resolve_only_to_map_ids() {
     for id in crate::menus::MAP_CONTEXT_ACTIONS {
         assert!(catalog::find(id).is_some());
     }
+    assert_eq!(&crate::menus::MAP_CONTEXT_ACTIONS[..3], &["map.copy", "map.copyCardId", "map.copyImage"]);
     for (old, new) in [
         ("view.contextMenu", "map.contextMenu"),
         ("edit.copy", "map.copy"),

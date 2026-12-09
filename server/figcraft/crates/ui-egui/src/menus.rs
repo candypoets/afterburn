@@ -1546,6 +1546,7 @@ fn map_popups(app: &mut FigApp, ctx: &egui::Context) {
 
 pub(crate) const MAP_CONTEXT_ACTIONS: &[&str] = &[
     "map.copy",
+    "map.copyCardId",
     "map.copyImage",
     "map.copyForMiro",
     "map.focusComposer",
@@ -1586,6 +1587,9 @@ pub(crate) fn map_context_menu(app: &mut FigApp, ctx: &egui::Context, pos: egui:
                 ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
                 for (index, id) in MAP_CONTEXT_ACTIONS.iter().enumerate() {
                     let Some(action) = crate::map_action_catalog::find(id) else { continue };
+                    if *id == "map.delete" {
+                        ui.separator();
+                    }
                     let enabled = crate::map_action_catalog::enabled(app, action);
                     let hint = if *id == "map.copyForMiro" {
                         "Instant".to_string()

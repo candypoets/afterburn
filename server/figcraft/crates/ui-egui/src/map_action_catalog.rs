@@ -157,6 +157,14 @@ pub const ACTIONS: &[Action] = &[
         "Selection: copy readable card text with source context; text fields copy their own text."
     ),
     action!(
+        "map.copyCardId",
+        "Copy card ID",
+        "Copying + text fields",
+        "",
+        "",
+        "Selection: copy the bare numeric card ID to the clipboard (comma-separated for multi-select)."
+    ),
+    action!(
         "map.copyImage",
         "Copy selection as image",
         "Copying + text fields",
@@ -485,7 +493,7 @@ pub fn disabled_reason(app: &crate::FigApp, action: &Action) -> Option<&'static 
         | "app.checkForUpdates" => None,
         // Navigation resolves links (including subpages linked through their source card),
         // and safely declines an absent or ambiguous detail page.
-        "map.copy" | "map.copyImage" | "map.zoomSelection" | "map.openDetail" | "map.newSubpage" | "map.delete" => {
+        "map.copy" | "map.copyCardId" | "map.copyImage" | "map.zoomSelection" | "map.openDetail" | "map.newSubpage" | "map.delete" => {
             if no_map {
                 Some("Open a map first")
             } else if app.session.selection().is_empty() {

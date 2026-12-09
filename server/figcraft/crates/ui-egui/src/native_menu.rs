@@ -224,6 +224,7 @@ pub fn menus() -> Vec<Menu> {
                 action("map.redo"),
                 Sep,
                 action("map.copy"),
+                action("map.copyCardId"),
                 action("map.copyImage"),
                 action("map.delete"),
                 Sep,
