@@ -1544,8 +1544,17 @@ fn map_popups(app: &mut FigApp, ctx: &egui::Context) {
     map_palette(app, ctx);
 }
 
-pub(crate) const MAP_CONTEXT_ACTIONS: &[&str] =
-    &["map.copy", "map.copyImage", "map.focusComposer", "map.openDetail", "map.newSubpage", "map.zoomSelection", "map.parentPage", "map.delete"];
+pub(crate) const MAP_CONTEXT_ACTIONS: &[&str] = &[
+    "map.copy",
+    "map.copyImage",
+    "map.copyForMiro",
+    "map.focusComposer",
+    "map.openDetail",
+    "map.newSubpage",
+    "map.zoomSelection",
+    "map.parentPage",
+    "map.delete",
+];
 
 /// The keyboard and pointer open the same map action menu; no editor menu is ever constructed.
 pub(crate) fn map_context_menu(app: &mut FigApp, ctx: &egui::Context, pos: egui::Pos2) {
@@ -1562,30 +1571,77 @@ pub(crate) fn map_context_menu(app: &mut FigApp, ctx: &egui::Context, pos: egui:
         )
     });
     hi = (hi as i64 + step).clamp(0, MAP_CONTEXT_ACTIONS.len().saturating_sub(1) as i64) as usize;
-    let mut picked = None;
+    let has_selection = !app.session.selection().is_empty();
+    let mc = crate::map_colors::get();
+    let mut picked: Option<&'static str> = None;
     let area = egui::Area::new(Id::new("map_context_menu")).fixed_pos(pos).order(egui::Order::Foreground).constrain(true).show(ctx, |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.set_min_width(240.0);
-            for (index, id) in MAP_CONTEXT_ACTIONS.iter().enumerate() {
-                let Some(action) = crate::map_action_catalog::find(id) else { continue };
-                let enabled = crate::map_action_catalog::enabled(app, action);
-                let hint = figcraft_engine::keymap::display(action.keys(crate::shortcuts::platform()), crate::shortcuts::platform());
-                let response = ui.add_enabled(
-                    enabled,
-                    egui::Button::new(action.label).shortcut_text(hint).selected(index == hi).min_size(vec2(ui.available_width(), 28.0)),
-                );
-                if response.clicked() || (enter && index == hi && enabled) {
-                    picked = Some(action.id);
+        egui::Frame::NONE
+            .fill(mc.panel)
+            .stroke(egui::Stroke::new(1.0, mc.border))
+            .corner_radius(egui::CornerRadius::same(8))
+            .shadow(egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: egui::Color32::from_black_alpha(24) })
+            .inner_margin(egui::Margin::symmetric(6, 6))
+            .show(ui, |ui| {
+                ui.set_min_width(240.0);
+                ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                for (index, id) in MAP_CONTEXT_ACTIONS.iter().enumerate() {
+                    let Some(action) = crate::map_action_catalog::find(id) else { continue };
+                    let enabled = crate::map_action_catalog::enabled(app, action);
+                    let hint = if *id == "map.copyForMiro" {
+                        "Instant".to_string()
+                    } else {
+                        figcraft_engine::keymap::display(action.keys(crate::shortcuts::platform()), crate::shortcuts::platform())
+                    };
+                    let label = if *id == "map.copyForMiro" && !has_selection { "Copy page for Miro" } else { action.label };
+                    let rich = if *id == "map.delete" && enabled {
+                        egui::RichText::new(label).color(mc.danger)
+                    } else if *id == "map.copyForMiro" && enabled {
+                        egui::RichText::new(label).color(mc.ink).strong()
+                    } else {
+                        egui::RichText::new(label)
+                    };
+                    let mut button = egui::Button::new(rich).shortcut_text(hint).selected(index == hi).min_size(vec2(ui.available_width(), 28.0));
+                    if *id == "map.copyForMiro" && enabled && index != hi {
+                        button = button.fill(mc.accent_tint);
+                    }
+                    let response = ui.add_enabled(enabled, button);
+                    if response.clicked() || (enter && index == hi && enabled) {
+                        picked = Some(action.id);
+                    }
+                    response.on_hover_text(action.scope);
+                    if *id == "map.copyForMiro" {
+                        ui.separator();
+                        let export_label = if has_selection { "Export" } else { "Export page" };
+                        ui.menu_button(export_label, |ui| {
+                            ui.set_min_width(220.0);
+                            if has_selection && ui.button("Copy for Miro (selection)").clicked() {
+                                picked = Some("map.copyForMiro");
+                                ui.close();
+                            }
+                            if ui.button("Copy page for Miro").clicked() {
+                                picked = Some("map.copyPageForMiro");
+                                ui.close();
+                            }
+                            if ui.button("Copy whole map for Miro").clicked() {
+                                picked = Some("map.copyMapForMiro");
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button("Save as PNG / SVG / PDF…").clicked() {
+                                picked = Some("map.export");
+                                ui.close();
+                            }
+                        });
+                        ui.separator();
+                    }
                 }
-                response.on_hover_text(action.scope);
-            }
-        });
+            });
     });
     ctx.data_mut(|d| {
         d.insert_temp(state_id, hi);
         d.insert_temp(seen_id, pos);
     });
-    let outside = ctx.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
+    let outside = ctx.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer() && !egui::Popup::is_any_open(ctx);
     if let Some(id) = picked {
         app.ui.context_menu = None;
         crate::map_actions::run(app, ctx, id);

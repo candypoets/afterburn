@@ -281,6 +281,9 @@ impl Services for Desktop {
             let _ = c.set_text(s.to_string());
         }
     }
+    fn clipboard_set_html(&mut self, html: &str, alt_text: &str) -> bool {
+        self.clipboard.as_mut().is_some_and(|c| c.set_html(html, Some(alt_text)).is_ok())
+    }
     fn clipboard_get_text(&mut self) -> Option<String> {
         read_clipboard(self.clipboard.as_mut()?, |c| c.get_text().ok())
     }

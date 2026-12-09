@@ -646,6 +646,9 @@ pub struct Prefs {
     /// plugin.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub plugin_settings: BTreeMap<String, BTreeMap<String, Value>>,
+    /// Built-in map exporter modules' persisted settings (by module id, e.g. `"miro"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub exporter_settings: BTreeMap<String, BTreeMap<String, Value>>,
     /// The plugin directory browsed last (`ws://host:port/`, never with a key).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plugin_directory: Option<String>,
@@ -717,6 +720,7 @@ impl Default for Prefs {
             invite_links: None,
             plugins: Vec::new(),
             plugin_settings: BTreeMap::new(),
+            exporter_settings: BTreeMap::new(),
             plugin_directory: None,
             publish_server: live::DEFAULT_SERVER.into(),
             recent_files: Vec::new(),

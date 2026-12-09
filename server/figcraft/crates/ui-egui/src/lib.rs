@@ -156,6 +156,7 @@ pub(crate) fn sidebar_toggle_side(ui: &mut egui::Ui, open: bool, right: bool) ->
 pub mod burn_disc;
 pub mod machine_modal;
 pub mod map_colors;
+pub mod map_exporters;
 pub mod menus;
 pub mod missing_fonts;
 pub mod native_menu;
@@ -414,6 +415,12 @@ pub trait Services {
         Box::pin(std::future::ready(None))
     }
     fn clipboard_set_text(&mut self, _s: &str) {}
+    /// Put an HTML fragment (plus plain-text fallback) onto the system clipboard. Returns `true`
+    /// when the platform accepted the HTML payload (`CF_HTML` on Windows, `public.html` on macOS,
+    /// `text/html` on Linux).
+    fn clipboard_set_html(&mut self, _html: &str, _alt_text: &str) -> bool {
+        false
+    }
     fn clipboard_get_text(&mut self) -> Option<String> {
         None
     }
@@ -935,6 +942,8 @@ pub struct FigApp {
     /// The title row's tabs: the open pages of each map opened this session.
     pub page_tabs: map_tabs::State,
     pub map_shell: map_shell::State,
+    /// Pluggable map exporter modules (Miro, etc.) and their background export jobs.
+    pub map_exporters: map_exporters::State,
     /// The Sync button and widget in map mode.
     pub sync: sync::State,
     /// The bottom status bar (the worktree and Page tree).
@@ -1005,6 +1014,7 @@ impl FigApp {
             compose: compose::State::default(),
             page_tabs: map_tabs::State::default(),
             map_shell: map_shell::State::default(),
+            map_exporters: map_exporters::State::default(),
             sync: sync::State::default(),
             status: status_bar::State::default(),
             window_tabs: window_tabs::State::default(),
@@ -1726,8 +1736,11 @@ impl FigApp {
             windows::wake_others(self, &ctx);
         }
         // Plugins installed, removed or set up are kept at once: a crash doesn't lose them.
-        // So are the owner tokens of files put online.
-        if std::mem::take(&mut self.session.plugins.unsaved) | std::mem::take(&mut self.session.live.unsaved) {
+        // So are the owner tokens of files put online, and exporter module settings.
+        if std::mem::take(&mut self.session.plugins.unsaved)
+            | std::mem::take(&mut self.session.live.unsaved)
+            | std::mem::take(&mut self.map_exporters.unsaved_prefs)
+        {
             self.services.save_prefs(&self.session.prefs);
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -1748,6 +1761,7 @@ impl FigApp {
         let swallowed = shortcuts::swallowed_paste(self, &ctx);
         if map_mode {
             map_shell::poll(self, &ctx);
+            map_exporters::poll(self, &ctx);
             map_actions::begin(self, &ctx, typing);
             window_tabs::frame(self);
         }

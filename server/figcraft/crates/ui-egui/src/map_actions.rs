@@ -123,7 +123,17 @@ pub fn run(app: &mut FigApp, ctx: &Context, id: &str) -> bool {
         "map.contextMenu" => crate::a11y::context_menu(app, ctx),
         "map.selectArea" => app.start_key_box(),
         "map.copyImage" => crate::menus::invoke_legacy(app, "edit.copyAsPng"),
-        "map.export" => app.ui.export_preview = true,
+        "map.copyForMiro" => {
+            crate::map_exporters::copy_for_miro(app, afterburn_exporters::ExportScope::Selection, None);
+        }
+        "map.copyPageForMiro" => {
+            crate::map_exporters::copy_for_miro(app, afterburn_exporters::ExportScope::CurrentPage, None);
+        }
+        "map.copyMapForMiro" => {
+            crate::map_exporters::copy_for_miro(app, afterburn_exporters::ExportScope::WholeMap, None);
+        }
+        "map.export" => crate::map_exporters::open_file(app),
+        "map.exportMiro" => crate::map_exporters::open_module(app, "miro"),
         "app.checkForUpdates" => crate::update::open(app, ctx),
         id => {
             let engine = match id {

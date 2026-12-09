@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 afterburn-build = { workspace = true }
+afterburn-exporters = { workspace = true }
 sha2 = { workspace = true }
 figcraft-geom = { workspace = true }
 figcraft-color = { workspace = true }

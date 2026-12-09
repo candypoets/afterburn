@@ -434,8 +434,32 @@ pub(crate) fn map_dialog(app: &mut FigApp, ctx: &egui::Context) {
     let mut open = true;
     let mut export = false;
     let mut cancel = false;
+    let mut next_destination: Option<crate::map_exporters::Destination> = None;
+    let destination = app.map_exporters.destination.clone();
+    let modules: Vec<(&'static str, &'static str)> =
+        app.map_exporters.registry.list().iter().map(|m| (m.id(), m.name())).collect();
     crate::dialogs::window("Export map", ctx).open(&mut open).show(ctx, |ui| {
-        ui.set_width(360.0);
+        ui.set_width(380.0);
+        if !modules.is_empty() {
+            ui.horizontal(|ui| {
+                let mut current = destination.clone();
+                if ui.selectable_value(&mut current, crate::map_exporters::Destination::File, "File").changed() {
+                    next_destination = Some(current.clone());
+                }
+                for &(id, name) in &modules {
+                    let target = crate::map_exporters::Destination::Module(id.to_string());
+                    if ui.selectable_value(&mut current, target.clone(), name).changed() {
+                        next_destination = Some(target);
+                    }
+                }
+            });
+            ui.separator();
+            ui.add_space(4.0);
+        }
+        if let crate::map_exporters::Destination::Module(module_id) = &destination {
+            cancel = crate::map_exporters::show_module_body(app, ui, ctx, module_id, &doc, page, &selection);
+            return;
+        }
         ui.label("Scope");
         ui.horizontal(|ui| {
             ui.selectable_value(&mut state.scope, MapExportScope::Page, "Page");
@@ -488,6 +512,9 @@ pub(crate) fn map_dialog(app: &mut FigApp, ctx: &egui::Context) {
             export = ui.add_enabled(!ids.is_empty(), egui::Button::new(format!("Export {}…", state.setting.format.label()))).clicked();
         });
     });
+    if let Some(dest) = next_destination {
+        crate::map_exporters::select_destination(app, dest);
+    }
     if !open || cancel {
         app.ui.export_preview = false;
         ctx.data_mut(|data| data.remove::<MapExportState>(state_id));

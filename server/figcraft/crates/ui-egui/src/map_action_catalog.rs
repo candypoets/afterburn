@@ -165,12 +165,44 @@ pub const ACTIONS: &[Action] = &[
         "Selection: copy a PNG of the current selection."
     ),
     action!(
+        "map.copyForMiro",
+        "Copy for Miro",
+        "Copying + text fields",
+        "",
+        "",
+        "Selection or current page: copy native editable Miro shapes and text to the clipboard (no login)."
+    ),
+    action!(
+        "map.copyPageForMiro",
+        "Copy page for Miro",
+        "Copying + text fields",
+        "",
+        "",
+        "Current page: copy the whole page as a native Miro frame and cards to the clipboard (no login)."
+    ),
+    action!(
+        "map.copyMapForMiro",
+        "Copy whole map for Miro",
+        "Copying + text fields",
+        "",
+        "",
+        "Whole map: copy every visible page as native Miro frames to the clipboard (no login)."
+    ),
+    action!(
         "map.export",
         "Export page or selection",
         "Copying + text fields",
         "Shift+Cmd+E",
         "Ctrl+Shift+E",
         "Page or selection: choose the export scope and format."
+    ),
+    action!(
+        "map.exportMiro",
+        "Export to Miro…",
+        "Copying + text fields",
+        "",
+        "",
+        "Map: send the selection, current page, or whole map to Miro as editable shapes, frames, and connectors."
     ),
     action!(
         "map.undoTyping",

@@ -1,0 +1,16 @@
+[package]
+name = "afterburn-exporters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pluggable map exporter modules for Afterburn (Miro REST API v2 and extensible registry)"
+
+[lints]
+workspace = true
+
+[dependencies]
+figcraft-color = { workspace = true }
+figcraft-doc = { workspace = true }
+figcraft-geom = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

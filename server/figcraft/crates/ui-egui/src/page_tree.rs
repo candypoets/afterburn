@@ -487,6 +487,8 @@ enum Ask {
     Rename(NodeId),
     /// Mark as: an exploration (`true`) or the state of the art.
     Mark(NodeId, bool),
+    CopyForMiro(NodeId),
+    ExportFile(NodeId),
     NewPage,
 }
 
@@ -576,6 +578,12 @@ pub fn docked(app: &mut FigApp, ui: &mut Ui, rect: Rect) {
         }
         Some(Ask::Delete(page)) => app.page_delete = Some(page),
         Some(Ask::Mark(page, exploration)) => set_mode(app, page, exploration),
+        Some(Ask::CopyForMiro(page)) => {
+            crate::map_exporters::copy_for_miro(app, afterburn_exporters::ExportScope::CurrentPage, Some(page));
+        }
+        Some(Ask::ExportFile(page)) => {
+            crate::map_exporters::open_file_for_page(app, page);
+        }
         Some(Ask::NewPage) => app.new_page.start(total + 1),
         None => {}
     }
@@ -675,6 +683,15 @@ fn row(
         }
         if ui.button("Rename page").clicked() {
             ask = Some(Ask::Rename(line.page));
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Copy page for Miro").clicked() {
+            ask = Some(Ask::CopyForMiro(line.page));
+            ui.close();
+        }
+        if ui.button("Save page as PNG / SVG / PDF…").clicked() {
+            ask = Some(Ask::ExportFile(line.page));
             ui.close();
         }
         ui.separator();

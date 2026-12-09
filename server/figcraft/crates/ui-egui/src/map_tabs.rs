@@ -294,6 +294,9 @@ enum Act {
     Select(NodeId),
     Close(NodeId),
     CloseOthers(NodeId),
+    CopyPageForMiro(NodeId),
+    CopyMapForMiro,
+    ExportPageFile(NodeId),
     NewPage,
 }
 
@@ -377,6 +380,28 @@ pub fn strip(app: &mut FigApp, ui: &mut Ui, rect: Rect) {
             act = Some(Act::Select(*id));
         }
         resp.context_menu(|ui| {
+            ui.set_min_width(210.0);
+            if ui.button("Copy page for Miro").clicked() {
+                act = Some(Act::CopyPageForMiro(*id));
+                ui.close();
+            }
+            ui.menu_button("Export page", |ui| {
+                ui.set_min_width(210.0);
+                if ui.button("Copy page for Miro").clicked() {
+                    act = Some(Act::CopyPageForMiro(*id));
+                    ui.close();
+                }
+                if ui.button("Copy whole map for Miro").clicked() {
+                    act = Some(Act::CopyMapForMiro);
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Save as PNG / SVG / PDF…").clicked() {
+                    act = Some(Act::ExportPageFile(*id));
+                    ui.close();
+                }
+            });
+            ui.separator();
             if ui.button("Close tab").clicked() {
                 act = Some(Act::Close(*id));
                 ui.close();
@@ -413,6 +438,15 @@ pub fn strip(app: &mut FigApp, ui: &mut Ui, rect: Rect) {
             close(app, id);
         }
         Some(Act::CloseOthers(id)) => close_others(app, id),
+        Some(Act::CopyPageForMiro(id)) => {
+            crate::map_exporters::copy_for_miro(app, afterburn_exporters::ExportScope::CurrentPage, Some(id));
+        }
+        Some(Act::CopyMapForMiro) => {
+            crate::map_exporters::copy_for_miro(app, afterburn_exporters::ExportScope::WholeMap, None);
+        }
+        Some(Act::ExportPageFile(id)) => {
+            crate::map_exporters::open_file_for_page(app, id);
+        }
         Some(Act::NewPage) => app.new_page.start(page_count + 1),
         None => {}
     }
