@@ -620,9 +620,17 @@ fn row(
         Id::new(("page_tree_delete", line.page.0)),
         Sense::click(),
     );
+    let burning = line.activity.iter().any(|a| matches!(a, Activity::Burning));
     let hot = response.hovered() || delete.hovered() || fold.as_ref().is_some_and(|f| f.hovered());
     if is_current {
         ui.painter().rect_filled(rect, CornerRadius::same(8), current_fill);
+        if burning {
+            ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, s.accent), egui::StrokeKind::Inside);
+        }
+    } else if burning {
+        let colors = crate::map_colors::get();
+        ui.painter().rect_filled(rect, CornerRadius::same(8), if hot { s.soft } else { colors.accent_tint });
+        ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, s.accent), egui::StrokeKind::Inside);
     } else if hot {
         ui.painter().rect_filled(rect, CornerRadius::same(8), s.soft);
     }
@@ -733,7 +741,8 @@ fn paint_activity(ui: &Ui, s: &Skin, at: Rect, activity: &Activity) {
             crate::icons::paint(painter, Rect::from_center_size(c, vec2(12.0, 12.0)), crate::icons::Icon::Brush, ink);
         }
     }
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    let interval = if crate::software_renderer() { 1000 } else { 33 };
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(interval));
 }
 
 /// The Mark as items' width, the page menu's.

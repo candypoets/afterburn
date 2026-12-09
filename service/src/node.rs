@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc, Arc, Mutex, MutexGuard,
 };
 use std::thread;
@@ -64,6 +64,7 @@ pub struct Node {
     session_events: Mutex<HashMap<String, Value>>,
     upgrade: Mutex<Option<(String, Instant)>>,
     next_connection: AtomicU64,
+    exit_when_idle: AtomicBool,
     address: String,
 }
 
@@ -94,6 +95,7 @@ pub fn serve(address: &str) -> Result<()> {
         session_events: Mutex::new(HashMap::new()),
         upgrade: Mutex::new(None),
         next_connection: AtomicU64::new(1),
+        exit_when_idle: AtomicBool::new(false),
         address: bound.to_string(),
     });
     let background = node.clone();
@@ -130,6 +132,7 @@ fn handle_connection(stream: TcpStream, id: u64, node: &Arc<Node>) -> Result<()>
     stream.set_write_timeout(Some(Duration::from_secs(15)))?;
     let mut writer = stream.try_clone()?;
     let (tx, rx) = mpsc::sync_channel::<Value>(256);
+    node.exit_when_idle.store(false, Ordering::SeqCst);
     lock(&node.connections)?.insert(
         id,
         Connection {
@@ -144,7 +147,30 @@ fn handle_connection(stream: TcpStream, id: u64, node: &Arc<Node>) -> Result<()>
             for value in rx {
                 let bytes = match serde_json::to_vec(&value) {
                     Ok(bytes) if bytes.len() <= MAX_FRAME => bytes,
-                    _ => break,
+                    Ok(bytes) => {
+                        // Never silently tear down a shared connection on an oversized RPC reply.
+                        if let Some(req_id) =
+                            value.get("id").filter(|_| value.get("event").is_none())
+                        {
+                            let fallback = json!({
+                                "version": PROTOCOL,
+                                "id": req_id,
+                                "ok": false,
+                                "error": format!(
+                                    "node reply exceeds {} MiB frame limit ({} bytes)",
+                                    MAX_FRAME / (1024 * 1024),
+                                    bytes.len()
+                                ),
+                            });
+                            match serde_json::to_vec(&fallback) {
+                                Ok(err_bytes) if err_bytes.len() <= MAX_FRAME => err_bytes,
+                                _ => break,
+                            }
+                        } else {
+                            continue;
+                        }
+                    }
+                    Err(_) => break,
                 };
                 if writer
                     .write_all(&bytes)
@@ -178,12 +204,24 @@ fn handle_connection(stream: TcpStream, id: u64, node: &Arc<Node>) -> Result<()>
                 continue;
             }
         };
-        // Mutations are processed in wire order. Slow host/agent calls run separately so that
-        // the same connection can continue carrying live edits while an agent starts.
+        // Liveness checks only return static metadata; never block them behind document_order
+        // (such as periodic maintenance ticks or disk saves).
+        if matches!(request["method"].as_str(), Some("hello" | "health")) {
+            let reply = if request.get("version").and_then(Value::as_u64) != Some(PROTOCOL) {
+                json!({"version":PROTOCOL,"id":request.get("id").cloned().unwrap_or(Value::Null),"ok":false,"error":format!("incompatible node protocol; expected version {PROTOCOL}")})
+            } else {
+                json!({"version":PROTOCOL,"id":request.get("id").cloned().unwrap_or(Value::Null),"ok":true,"service":"afterburn-node","protocol":PROTOCOL,"version_name":env!("CARGO_PKG_VERSION"),"build_id":afterburn_build::BUILD_ID,"pid":std::process::id(),"capabilities":["collaboration","git-sync","merge","herdr-events"]})
+            };
+            node.reply(id, reply);
+            continue;
+        }
+        // Mutations are processed in wire order. Slow host/agent/git calls run separately so that
+        // the same connection can continue carrying live edits and heartbeats.
         let slow = matches!(
             request["method"].as_str(),
             Some(
-                "init"
+                "diff"
+                    | "init"
                     | "send"
                     | "sync"
                     | "host.ensure"
@@ -214,7 +252,8 @@ impl Node {
         let slow = matches!(
             request["method"].as_str(),
             Some(
-                "init"
+                "diff"
+                    | "init"
                     | "send"
                     | "sync"
                     | "host.ensure"
@@ -373,6 +412,9 @@ impl Node {
                 json!({"service":"afterburn-node","protocol":PROTOCOL,"version_name":env!("CARGO_PKG_VERSION"),"build_id":afterburn_build::BUILD_ID,"pid":std::process::id(),"capabilities":["collaboration","git-sync","merge","herdr-events"]}),
             ),
             "host.status" => Ok(serde_json::to_value(self.herdr.status()?)?),
+            "node.shutdown" => {
+                self.request_shutdown(connection, req["force"].as_bool().unwrap_or(false))
+            }
             "upgrade.prepare" => self.prepare_upgrade(),
             "upgrade.cancel" => {
                 let mut upgrade = lock(&self.upgrade)?;
@@ -452,8 +494,35 @@ impl Node {
             "session.inspect" => {
                 let session = self.session(req)?;
                 let node = req["node"].as_u64().map(figcraft_doc::NodeId);
+                let ids: Vec<figcraft_doc::NodeId> = req["ids"]
+                    .as_array()
+                    .map(|ids| {
+                        ids.iter()
+                            .filter_map(Value::as_u64)
+                            .take(256)
+                            .map(figcraft_doc::NodeId)
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 let depth = req["depth"].as_u64().unwrap_or(6).min(24) as usize;
-                Ok(json!({"document":lock(&self.docs)?.inspect(&session,node,depth)?}))
+                let mode = req["mode"]
+                    .as_str()
+                    .and_then(figcraft_engine::inspect::InspectMode::parse)
+                    .unwrap_or(figcraft_engine::inspect::InspectMode::Full);
+                Ok(json!({
+                    "document": lock(&self.docs)?.inspect_mode(&session, node, &ids, depth, mode)?
+                }))
+            }
+            "session.find" => {
+                let session = self.session(req)?;
+                Ok(lock(&self.docs)?.find_nodes(&session, req)?)
+            }
+            "session.lint" => {
+                let session = self.session(req)?;
+                let root = req["root"].as_u64().map(figcraft_doc::NodeId);
+                let page = req["page"].as_u64().map(figcraft_doc::NodeId);
+                let max_issues = req["maxIssues"].as_u64().unwrap_or(50).clamp(1, 200) as usize;
+                Ok(lock(&self.docs)?.lint(&session, root, page, max_issues)?)
             }
             "session.render" => {
                 let session = self.session(req)?;
@@ -463,8 +532,25 @@ impl Node {
                     .unwrap_or_default();
                 let page = req["page"].as_u64();
                 let scale = req["scale"].as_f64().unwrap_or(1.0);
+                let max_size = req["maxSize"]
+                    .as_u64()
+                    .and_then(|v| u32::try_from(v).ok())
+                    .map(|v| v.clamp(64, 8192));
+                let rect = req["rect"].as_array().and_then(|a| {
+                    if a.len() == 4 {
+                        Some([
+                            a[0].as_f64()?,
+                            a[1].as_f64()?,
+                            a[2].as_f64()?,
+                            a[3].as_f64()?,
+                        ])
+                    } else {
+                        None
+                    }
+                });
+                let format = req["format"].as_str();
                 let document = lock(&self.docs)?.document(&session)?;
-                crate::node_documents::render(document, &ids, page, scale)
+                crate::node_documents::render(document, &ids, page, scale, max_size, rect, format)
             }
             "session.commands" => {
                 let filter = req["filter"].as_str().unwrap_or("");
@@ -679,6 +765,51 @@ impl Node {
         );
         *lock(&self.upgrade)? = Some((lease.clone(), Instant::now() + Duration::from_secs(30)));
         Ok(json!({"lease":lease,"pid":std::process::id(),"expires_in":30}))
+    }
+
+    fn request_shutdown(&self, connection: u64, force: bool) -> Result<Value> {
+        let has_prepared = lock(&self.docs)?
+            .sessions()
+            .iter()
+            .any(|session| session.sync_prepared || session.merge_ready);
+        if has_prepared {
+            if !force {
+                self.exit_when_idle.store(true, Ordering::SeqCst);
+            }
+            return Ok(json!({
+                "stopping": false,
+                "deferred": !force,
+                "reason": "prepared Sync or merge in progress",
+            }));
+        }
+        if !force {
+            let other_clients = lock(&self.connections)?.keys().any(|id| *id != connection);
+            if other_clients {
+                return Ok(json!({
+                    "stopping": false,
+                    "deferred": false,
+                    "reason": "other clients connected",
+                }));
+            }
+            let has_in_flight = lock(&self.jobs)?
+                .values()
+                .any(|job| job.state == "in_flight");
+            if has_in_flight {
+                self.exit_when_idle.store(true, Ordering::SeqCst);
+                return Ok(json!({
+                    "stopping": false,
+                    "deferred": true,
+                    "reason": "in-flight job",
+                }));
+            }
+        }
+        let _ = thread::Builder::new()
+            .name("afterburn-node-shutdown".into())
+            .spawn(|| {
+                thread::sleep(Duration::from_millis(80));
+                std::process::exit(0);
+            });
+        Ok(json!({"stopping": true, "pid": std::process::id()}))
     }
 
     fn context(&self, session: &str, req: &Value, commented: &[u64]) -> Result<String> {
@@ -920,7 +1051,10 @@ impl Node {
                 "a Sync or a record is already running for this session",
             ));
         }
-        let frozen = node_git::freeze(&metadata.worktree, &document, page(req)?)?;
+        let scope = page(req)?;
+        let excluded = excluded_cards(req)?;
+        let included = node_git::leave_out(&metadata.worktree, &document, scope, &excluded)?;
+        let frozen = node_git::freeze(&metadata.worktree, &included, scope)?;
         let job = Job {
             frozen,
             session,
@@ -934,8 +1068,11 @@ impl Node {
             kind: "sync".into(),
         };
         self.persist_job(&job)?;
-        let result = json!({"job":job_view(&job),"trailer":job.frozen.trailer});
+        let view = job_view(&job);
+        let result = json!({"job": view, "trailer": job.frozen.trailer});
         jobs.insert(job.frozen.id.clone(), job);
+        drop(jobs);
+        self.broadcast(json!({"version":PROTOCOL,"event":"job","job":view}));
         Ok(result)
     }
 
@@ -1000,7 +1137,8 @@ impl Node {
         let staged = match self.prepare_sync(&id) {
             Ok(staged) => staged,
             Err(error) => {
-                let _order = lock(&self.document_order)?;
+                // `record` runs inside `dispatch` with `document_order` already held; do not
+                // re-lock `self.document_order` here (that would self-deadlock the entire node).
                 let _ = self.cancel_sync(&id, &[]);
                 return Err(error);
             }
@@ -1383,6 +1521,19 @@ impl Node {
                 let _ = self.sync_status(&id);
             }
         }
+        if self.exit_when_idle.load(Ordering::SeqCst) {
+            let no_clients = lock(&self.connections)?.is_empty();
+            let no_jobs = !lock(&self.jobs)?
+                .values()
+                .any(|job| job.state == "in_flight");
+            let no_prepared = !lock(&self.docs)?
+                .sessions()
+                .iter()
+                .any(|session| session.sync_prepared || session.merge_ready);
+            if no_clients && no_jobs && no_prepared {
+                std::process::exit(0);
+            }
+        }
         Ok(())
     }
 
@@ -1448,12 +1599,42 @@ fn excluded_cards(value: &Value) -> Result<std::collections::BTreeSet<u64>> {
     }
 }
 fn job_view(job: &Job) -> Value {
-    json!({"id":job.frozen.id,"kind":job.kind,"state":job.state,"started":job.frozen.started.to_string(),"agent":job.agent,"reason":job.reason,"commit":job.commit,"prepared":job.prepared})
+    json!({"id":job.frozen.id,"kind":job.kind,"state":job.state,"started":job.frozen.started.to_string(),"page":job.frozen.page,"agent":job.agent,"reason":job.reason,"commit":job.commit,"prepared":job.prepared})
 }
 
 #[cfg(test)]
 mod exclude_tests {
     use super::*;
+
+    #[test]
+    fn job_view_includes_the_burning_page_scope() {
+        let mut job = Job {
+            frozen: node_git::FrozenSync {
+                id: "job-1".into(),
+                repository: PathBuf::new(),
+                snapshot: PathBuf::new(),
+                page: Some(91577292685313),
+                start_head: None,
+                start_ref: None,
+                baseline: None,
+                blob: String::new(),
+                trailer: String::new(),
+                started: 1234,
+            },
+            session: "s1".into(),
+            workspace: "w1".into(),
+            agent: json!({"kind": "agy"}),
+            state: "in_flight".into(),
+            seen_active: true,
+            prepared: false,
+            reason: None,
+            commit: None,
+            kind: "sync".into(),
+        };
+        assert_eq!(job_view(&job)["page"], json!(91577292685313u64));
+        job.frozen.page = None;
+        assert!(job_view(&job)["page"].is_null());
+    }
 
     #[test]
     fn a_sync_request_names_the_cards_it_leaves_out() {

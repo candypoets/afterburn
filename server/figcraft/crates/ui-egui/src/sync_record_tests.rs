@@ -104,3 +104,96 @@ fn the_panel_shows_the_open_record_with_cancel_and_holds_sync() {
     assert!(shown.iter().any(|text| text.starts_with("by small brain · claude · waited")), "{shown:?}");
     assert!(app.sync.blocker().is_some());
 }
+
+#[test]
+fn an_open_stuck_burn_shows_cancel_and_reports_its_building_page() {
+    let mut app = FigApp::new(Session::new(), Box::new(NoServices));
+    app.active_workspace = Some("wX".to_string());
+    app.compose.targets = vec![claude("wX:p2")];
+    let page_id = app.session.page().unwrap().0;
+    let stuck_burn: Job = serde_json::from_value(json!({
+        "id": "burn-99",
+        "state": "in_flight",
+        "kind": "sync",
+        "started": "1000",
+        "page": page_id,
+        "reason": "agent stopped; waiting for a verified commit",
+        "agent": {"kind": "claude", "pane": "wX:p2"},
+    }))
+    .unwrap();
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx, false, 0);
+    let mut time = 0.0f64;
+    let mut run = |app: &mut FigApp| {
+        time += 1.0 / 60.0;
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))), time: Some(time), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            crate::sync::poll(app, &ctx);
+            if app.sync.open {
+                egui::Panel::right("sync_test_pane")
+                    .exact_size(360.0)
+                    .resizable(false)
+                    .show_separator_line(false)
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| crate::sync::pane(app, ui));
+            }
+        });
+        out.textures_delta.clear();
+        texts(&out.shapes)
+    };
+    run(&mut app);
+    app.sync.open = true;
+    app.sync.diff = Some(DiffReply { ok: true, open: Some(stuck_burn), ..DiffReply::default() });
+    run(&mut app);
+    let shown = run(&mut app);
+    assert_eq!(app.sync.building(), Some(Some(page_id)), "page sidebar must see a Burn recovered from diff.open");
+    assert!(shown.iter().any(|text| text == "Burn in flight"), "{shown:?}");
+    assert!(shown.iter().any(|text| text == "Cancel burn"), "{shown:?}");
+    assert!(shown.iter().any(|text| text.starts_with("Cancel stuck Burn")), "{shown:?}");
+    assert!(shown.iter().any(|text| text.starts_with("Scope:")), "{shown:?}");
+}
+
+#[test]
+fn a_running_burn_renders_split_footer_cancel_button() {
+    let mut app = FigApp::new(Session::new(), Box::new(NoServices));
+    app.active_workspace = Some("wX".to_string());
+    let page_id = app.session.page().unwrap().0;
+    let running_burn: Job = serde_json::from_value(json!({
+        "id": "burn-100",
+        "state": "in_flight",
+        "kind": "sync",
+        "started": "1000",
+        "page": page_id,
+        "agent": {"kind": "claude", "pane": "wX:p2"},
+    }))
+    .unwrap();
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx, false, 0);
+    let mut time = 0.0f64;
+    let mut run = |app: &mut FigApp| {
+        time += 1.0 / 60.0;
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))), time: Some(time), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            crate::sync::poll(app, &ctx);
+            egui::Panel::right("sync_test_pane")
+                .exact_size(360.0)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| crate::sync::pane(app, ui));
+        });
+        out.textures_delta.clear();
+        texts(&out.shapes)
+    };
+    run(&mut app);
+    app.sync.open = true;
+    app.sync.job = Some(running_burn);
+    run(&mut app);
+    let shown = run(&mut app);
+    assert_eq!(app.sync.building(), Some(Some(page_id)));
+    assert!(shown.iter().any(|text| text == "Burning…"), "{shown:?}");
+    assert!(shown.iter().any(|text| text == "Cancel"), "{shown:?}");
+    assert!(shown.iter().any(|text| text == "Cancel burn"), "{shown:?}");
+}
